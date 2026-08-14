@@ -21,6 +21,7 @@ from osint_profiler.cli import dashboard as dashboard_cli
 from osint_profiler.cli import engagement as engagement_cli
 from osint_profiler.cli import entities as entities_cli
 from osint_profiler.cli import expansion as expansion_cli
+from osint_profiler.cli import export as export_cli
 from osint_profiler.cli import exposure as exposure_cli
 from osint_profiler.cli import gaps as gaps_cli
 from osint_profiler.cli import gate as gate_cli
@@ -77,6 +78,9 @@ app.command("exposure")(exposure_cli.show)
 app.command("dashboard")(dashboard_cli.show)
 # Its counterpart: the dashboard says what was found, this says how.
 app.command("tree")(tree_cli.show)
+# Where the local-first guarantee ends: everything above renders to a terminal,
+# this writes a file that travels.
+app.command("export")(export_cli.export)
 # The pipeline is one command, not a group: an operator runs an investigation,
 # they do not pick a sub-verb for it.
 app.command("investigate")(investigate_cli.investigate)
