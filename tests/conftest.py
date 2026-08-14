@@ -8,6 +8,7 @@ than left to reviewer attention.
 
 from __future__ import annotations
 
+import os
 import socket
 from collections.abc import Iterator
 from typing import Any
@@ -23,6 +24,13 @@ _PROVIDER_KEYS = (
 )
 
 
+#: Variables that make Rich emit ANSI escapes even when its output is not a
+#: terminal. Modern terminals set these, and a great many CLI tests match on
+#: rendered text — `Created engagement (\S+)` does not match once the id is
+#: wrapped in colour codes.
+_COLOUR_FORCING = ("FORCE_COLOR", "COLORTERM", "CLICOLOR_FORCE")
+
+
 @pytest.fixture(autouse=True)
 def no_ambient_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
     """Hide real API keys from tests.
@@ -32,6 +40,31 @@ def no_ambient_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
     """
     for name in _PROVIDER_KEYS:
         monkeypatch.delenv(name, raising=False)
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Keep the developer's terminal out of the assertions.
+
+    Found while adding the deployment tests: the suite failed with 238 errors
+    in one shell and passed in another, because that shell exported
+    FORCE_COLOR=3. Rich honoured it, wrote ANSI escapes into captured output,
+    and every CLI test matching on rendered text stopped matching.
+
+    Nothing was wrong with the code, which is exactly the problem — a suite
+    whose result depends on an ambient variable cannot be trusted to mean what
+    it says, in either direction.
+
+    This is a hook rather than a fixture because the CLI modules build their
+    `Console` at import time, which happens during collection — before any
+    fixture has run. Setting it here is the last point that is still early
+    enough.
+    """
+    del config
+    for name in _COLOUR_FORCING:
+        os.environ.pop(name, None)
+    # Honoured by Rich in the other direction, so the rendering is
+    # deterministic regardless of what else the environment sets.
+    os.environ["NO_COLOR"] = "1"
 
 
 @pytest.fixture(autouse=True)

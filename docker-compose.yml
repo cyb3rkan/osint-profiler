@@ -1,0 +1,51 @@
+# Self-hosted deployment (§62).
+#
+#   docker compose up --build      →  http://127.0.0.1:8000
+#
+# The published port is bound to 127.0.0.1 deliberately. `ports: "8000:8000"`
+# would publish on every interface, and Docker's port publishing bypasses the
+# host firewall on most setups — so the usual "my firewall blocks it"
+# assumption does not hold. This server has no authentication of its own, and
+# anyone who could reach the port would be able to read every investigation.
+
+services:
+  osint-profiler:
+    build: .
+    image: osint-profiler:local
+    container_name: osint-profiler
+
+    # host:container. The 127.0.0.1 prefix is the whole security posture of
+    # this file; removing it exposes an unauthenticated server to the network.
+    ports:
+      - "127.0.0.1:8000:8000"
+
+    # The investigation database. A named volume rather than a bind mount so
+    # it does not depend on the host's path layout or permissions, and so the
+    # data is never part of an image layer.
+    volumes:
+      - osint-data:/data
+
+    # Keys are read from the operator's own .env, never baked into the image.
+    # Every one is optional: with none set the platform still runs and reports
+    # what it could not do (§5).
+    env_file:
+      - path: .env
+        required: false
+
+    environment:
+      OSINT_DATABASE_URL: sqlite:////data/osint_profiler.db
+
+    restart: unless-stopped
+
+    # Defence in depth. The process needs to read its own package, write to
+    # /data, and make outbound HTTPS requests to public sources — nothing else.
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  osint-data:

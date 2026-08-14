@@ -111,6 +111,28 @@ The API is a thin adapter, not a second implementation — `GET
 /investigations/{id}/export` returns the same document `osint-profiler export`
 writes, from the same core code. A test asserts they are byte-identical.
 
+## Docker
+
+```bash
+docker compose up --build      # http://127.0.0.1:8000
+```
+
+The published port is bound to `127.0.0.1` deliberately. `"8000:8000"` would
+publish on every interface, and Docker's port publishing bypasses the host
+firewall on most setups — so the usual "my firewall blocks it" assumption does
+not hold. **This server has no authentication**; anyone who could reach the
+port could read every investigation.
+
+The container runs as a non-root user with all capabilities dropped and a
+read-only filesystem apart from `/tmp`. The investigation database lives on a
+named volume, never in an image layer, so it does not travel with a copy of
+the image. Provider keys are read from your own `.env` at run time and are
+never baked in — and every key is optional, so the container starts and runs
+with none set.
+
+The `ai` extra is deliberately absent from the image: §5 is BYOK, and baking a
+vendor SDK into every copy serves the minority who configure one.
+
 ## Continuous Integration
 
 `.github/workflows/ci.yml` runs on every push and pull request:
@@ -121,6 +143,7 @@ writes, from the same core code. A test asserts they are byte-identical.
 | **lint and types** | `ruff check` and `mypy` on `src`. |
 | **works without the optional extras** | A bare `pip install .` with no `ai` and no `api`. §5's BYOK promise and §1's console-first rule are both easy to break with a module-scope import, and neither breaks in a dev environment where every extra is installed. A full investigation is driven with no providers configured. |
 | **wheel installs and serves its frontend** | The built wheel is installed and queried. The frontend has no build step, so if packaging ever dropped it the only symptom would be `/` returning 404 on an installed copy. |
+| **image builds, runs as non-root, and serves** | The container is built and probed: not root, console works, API and frontend answer, healthcheck reports healthy, and no database was baked into a layer. |
 
 ## Configuration
 
@@ -136,8 +159,8 @@ configuration will expose the subject's data to.
 ## Status
 
 🚧 **Pre-alpha** — The console platform is complete and reviewed as of Phase 55;
-the HTTP API and web interface landed in Phases 56–57. 2786 tests pass; 93%
-branch coverage.
+the HTTP API and web interface landed in Phases 56–57, and Docker in Phase 62.
+2807 tests pass; 93% branch coverage.
 
 Known limitations, stated because the platform's own rule is not to overstate:
 
@@ -152,6 +175,9 @@ Known limitations, stated because the platform's own rule is not to overstate:
   return a non-zero exit code from Rich's broken-pipe handling. The output and
   any stored data are correct and complete; only the exit status is affected.
   Redirecting to a file (`> out.txt`) is unaffected.
+- The Docker image has not been built on the author's machine — Docker Desktop
+  was not running — so its configuration is verified by tests that read the
+  files, and the build itself is verified by CI rather than locally.
 
 ## License
 

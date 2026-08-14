@@ -1,0 +1,38 @@
+# What must never enter the image.
+#
+# The first three entries are the ones that matter. An investigation database
+# holds one person's data about another person; a .env holds the operator's
+# provider keys. Either baked into an image would travel with every copy of
+# it, and neither would be visible from the outside.
+
+*.db
+*.db-journal
+*.db-wal
+.env
+*.pem
+*.key
+
+.git
+.github
+.venv
+venv
+env
+
+__pycache__
+*.py[cod]
+.mypy_cache
+.pytest_cache
+.ruff_cache
+.coverage
+htmlcov
+
+build
+dist
+*.egg-info
+*.whl
+
+.idea
+.vscode
+.claude
+.codex
+.mcp.json

@@ -62,6 +62,11 @@ dev = [
     "respx>=0.21.0",
     "ruff>=0.4.0",
     "mypy>=1.10.0",
+    # Read by the deployment tests, which parse docker-compose.yml as data.
+    # Declared rather than relied on transitively: it arrives today through
+    # uvicorn[standard], and a test that fails because an unrelated extra
+    # changed its dependencies is a test nobody trusts.
+    "pyyaml>=6.0",
     # Type stubs for the graph layer. Dev-only: NetworkX ships no annotations,
     # and without these the graph service falls outside strict checking.
     "types-networkx>=3.3",
