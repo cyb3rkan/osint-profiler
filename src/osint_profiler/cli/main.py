@@ -29,6 +29,7 @@ from osint_profiler.cli import graph as graph_cli
 from osint_profiler.cli import investigate as investigate_cli
 from osint_profiler.cli import investigation as investigation_cli
 from osint_profiler.cli import planner as planner_cli
+from osint_profiler.cli import report as report_cli
 from osint_profiler.cli import seed as seed_cli
 from osint_profiler.cli import timeline as timeline_cli
 from osint_profiler.cli import tree as tree_cli
@@ -78,6 +79,9 @@ app.command("exposure")(exposure_cli.show)
 app.command("dashboard")(dashboard_cli.show)
 # Its counterpart: the dashboard says what was found, this says how.
 app.command("tree")(tree_cli.show)
+# The dashboard is for whoever ran the investigation; this is for whoever reads
+# it afterwards, with none of the context in the room.
+app.command("report")(report_cli.show)
 # Where the local-first guarantee ends: everything above renders to a terminal,
 # this writes a file that travels.
 app.command("export")(export_cli.export)

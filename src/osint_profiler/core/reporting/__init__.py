@@ -19,6 +19,13 @@ from osint_profiler.core.reporting.masking import (
     MaskingNote,
     MaskPolicy,
 )
+from osint_profiler.core.reporting.report import (
+    IntelligenceReport,
+    ReportItem,
+    ReportSection,
+    SourceRecord,
+    build_report,
+)
 from osint_profiler.core.reporting.tree import (
     Branch,
     BranchKind,
@@ -36,10 +43,15 @@ __all__ = [
     "EvidenceBreakdown",
     "ExportOptions",
     "IdentityStanding",
+    "IntelligenceReport",
     "InvestigationTree",
     "MaskPolicy",
     "MaskingNote",
+    "ReportItem",
+    "ReportSection",
+    "SourceRecord",
     "build_dashboard",
+    "build_report",
     "build_tree",
     "collectors_for",
     "export_investigation",
