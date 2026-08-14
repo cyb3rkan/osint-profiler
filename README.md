@@ -160,7 +160,8 @@ configuration will expose the subject's data to.
 
 🚧 **Pre-alpha** — The console platform is complete and reviewed as of Phase 55;
 the HTTP API and web interface landed in Phases 56–57, and Docker in Phase 62.
-2807 tests pass; 93% branch coverage.
+A v1.0 review audited the platform against every constraint it set itself.
+2817 tests pass; 93% branch coverage.
 
 Known limitations, stated because the platform's own rule is not to overstate:
 

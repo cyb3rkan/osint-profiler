@@ -172,7 +172,15 @@ class AnthropicProvider(AIProvider):
 
     #: Read from the environment when not supplied, so a key never has to be
     #: passed through the call stack or written into a config file.
-    api_key: str = field(default_factory=lambda: os.environ.get("ANTHROPIC_API_KEY", ""))
+    #:
+    #: `repr=False` because a dataclass prints every field by default, and this
+    #: one is a credential. Any traceback, log line or debugger frame holding
+    #: the provider would otherwise render the key in full — §42 keeps secrets
+    #: out of source, and that is worth little if they reappear in output.
+    api_key: str = field(
+        default_factory=lambda: os.environ.get("ANTHROPIC_API_KEY", ""),
+        repr=False,
+    )
 
     input_price_per_mtok: float = DEFAULT_INPUT_PRICE_PER_MTOK
     output_price_per_mtok: float = DEFAULT_OUTPUT_PRICE_PER_MTOK

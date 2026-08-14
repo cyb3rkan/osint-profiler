@@ -167,6 +167,10 @@ known-first-party = ["osint_profiler", "tests"]
 # These tests assert *about* the all-interfaces binding — the string is the
 # subject under test, not a binding this code performs.
 "tests/api/**" = ["S101", "S104", "S106"]
+# Canary credentials, deliberately shaped like the real thing so a leak shows
+# up as a recognisable string. Scoped to this one file rather than relaxed for
+# the whole suite, so S105 keeps working everywhere a real key could appear.
+"tests/unit/core/test_secret_hygiene.py" = ["S101", "S105", "S106"]
 
 [tool.mypy]
 python_version = "3.12"
