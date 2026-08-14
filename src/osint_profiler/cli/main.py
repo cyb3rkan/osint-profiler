@@ -31,6 +31,7 @@ from osint_profiler.cli import planner as planner_cli
 from osint_profiler.cli import privacy as privacy_cli
 from osint_profiler.cli import report as report_cli
 from osint_profiler.cli import seed as seed_cli
+from osint_profiler.cli import serve as serve_cli
 from osint_profiler.cli import timeline as timeline_cli
 from osint_profiler.cli import tree as tree_cli
 from osint_profiler.cli import visual as visual_cli
@@ -90,6 +91,7 @@ app.command("export")(export_cli.export)
 # The pipeline is one command, not a group: an operator runs an investigation,
 # they do not pick a sub-verb for it.
 app.command("investigate")(investigate_cli.investigate)
+app.command("serve")(serve_cli.serve)
 
 
 # ---------------------------------------------------------------------------

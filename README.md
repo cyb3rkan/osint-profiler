@@ -80,7 +80,25 @@ osint-profiler privacy disclosures
 osint-profiler privacy delete -i <INVESTIGATION_ID> --purge
 ```
 
-`osint-profiler --help` lists all 22 command groups.
+`osint-profiler --help` lists all command groups.
+
+## HTTP API
+
+The same core engine, over HTTP. Install the extra and start it:
+
+```bash
+pip install -e ".[api]"
+osint-profiler serve            # http://127.0.0.1:8000, docs at /docs
+```
+
+**The server has no authentication.** It binds to loopback by default, and
+anyone who can reach the port can read every investigation in the configured
+database. Binding elsewhere prints a warning; put it behind an authenticating
+reverse proxy, or use an SSH tunnel.
+
+The API is a thin adapter, not a second implementation — `GET
+/investigations/{id}/export` returns the same document `osint-profiler export`
+writes, from the same core code. A test asserts they are byte-identical.
 
 ## Configuration
 
@@ -95,9 +113,9 @@ configuration will expose the subject's data to.
 
 ## Status
 
-🚧 **Pre-alpha** — The console platform is complete and reviewed as of Phase 55.
-2729 tests pass; 93% branch coverage. The web interface (Phases 56+) has not
-been started, and by design could not be until the console passed this gate.
+🚧 **Pre-alpha** — The console platform is complete and reviewed as of Phase 55;
+the HTTP API landed in Phase 56. 2766 tests pass; 93% branch coverage. The web
+frontend (Phase 57+) has not been started.
 
 Known limitations, stated because the platform's own rule is not to overstate:
 

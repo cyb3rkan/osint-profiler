@@ -61,6 +61,14 @@ class AppSettings(BaseSettings):
     # --- Database ---
     database_url: str = "sqlite:///osint_profiler.db"
 
+    # --- HTTP API (§56) ---
+    # Comma-separated origins allowed to call the API from a browser. Empty by
+    # default, which sends no CORS headers at all: the bundled frontend is
+    # served from this same origin and needs no grant. Anything else is a
+    # deliberate decision by an operator who has a reason, and this server has
+    # no authentication of its own to fall back on if that decision is wrong.
+    api_allowed_origins: str = ""
+
     # --- Investigation defaults ---
     default_depth: InvestigationDepth = InvestigationDepth.STANDARD
     max_cost: float = 5.00

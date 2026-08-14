@@ -46,7 +46,16 @@ dependencies = [
 ai = [
     "anthropic>=0.40.0",
 ]
+# The HTTP API is optional, like the AI provider. §1 makes the console the
+# primary interface and the web a second adapter over the same core, so an
+# operator who only uses the CLI should not have a web server installed.
+api = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.30.0",
+]
 dev = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.30.0",
     "pytest>=8.2.0",
     "pytest-asyncio>=0.23.0",
     "pytest-cov>=5.0.0",
@@ -141,6 +150,11 @@ known-first-party = ["osint_profiler", "tests"]
 "tests/**" = ["S101", "S106"]
 # typer.Option/Argument in defaults is the framework's documented pattern.
 "src/osint_profiler/cli/**" = ["B008"]
+# fastapi.Query/Depends in defaults, for the same reason.
+"src/osint_profiler/api/**" = ["B008"]
+# These tests assert *about* the all-interfaces binding — the string is the
+# subject under test, not a binding this code performs.
+"tests/api/**" = ["S101", "S104", "S106"]
 
 [tool.mypy]
 python_version = "3.12"

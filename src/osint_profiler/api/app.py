@@ -1,0 +1,117 @@
+"""The FastAPI application.
+
+Three decisions are load-bearing, and all three are about a self-hosted tool
+refusing to become an exposed one.
+
+**It binds to loopback and says so.** This process holds one person's
+investigation of another person. A default that listened on every interface
+would put that on the operator's network the moment they started it, and
+"it defaulted to that" is not a defence anyone can offer the subject.
+
+**CORS is closed by default.** The web frontend (§57+) is served from this
+same origin, so it needs no cross-origin grant. Opening CORS is therefore a
+deliberate act by an operator who has a reason, configured through
+`OSINT_API_ALLOWED_ORIGINS`, never a convenience left on.
+
+**Unhandled exceptions do not describe themselves.** §55 established that a
+traceback leaks the installation's own paths; over HTTP it would travel
+further than a terminal. The client gets a request id, the operator gets the
+detail in their own logs.
+"""
+
+from __future__ import annotations
+
+import logging
+import uuid
+from typing import Any
+
+from fastapi import FastAPI, Request, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from osint_profiler import __version__
+from osint_profiler.api.routes import engagements, investigations, reports
+from osint_profiler.config import get_settings
+
+logger = logging.getLogger("osint_profiler.api")
+
+DESCRIPTION = """\
+HTTP adapter over the OSINT Profiler core engine.
+
+Every endpoint here is a thin wrapper: the investigation logic lives in the
+core and is shared with the command line, so a result fetched over HTTP and
+one printed by the CLI are produced by the same code.
+
+This server is intended to run on the operator's own machine. It has no
+authentication of its own and must not be exposed to a network without one.
+"""
+
+
+def create_app() -> FastAPI:
+    """Build the application.
+
+    A factory rather than a module-level instance so tests can construct an
+    app against their own configuration without the import order deciding it
+    for them.
+    """
+    settings = get_settings()
+
+    app = FastAPI(
+        title="OSINT Profiler",
+        description=DESCRIPTION,
+        version=__version__,
+    )
+
+    origins = _configured_origins(settings)
+    if origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=origins,
+            allow_credentials=False,
+            allow_methods=["GET", "POST", "DELETE"],
+            allow_headers=["Content-Type"],
+        )
+
+    app.include_router(engagements.router)
+    app.include_router(investigations.router)
+    app.include_router(reports.router)
+
+    @app.get("/health", tags=["meta"])
+    def health() -> dict[str, Any]:
+        """Liveness, and the two facts an operator checks first."""
+        return {
+            "status": "ok",
+            "version": __version__,
+            "privacy_mode": settings.privacy_mode.value,
+        }
+
+    @app.exception_handler(Exception)
+    async def unhandled(request: Request, exc: Exception) -> JSONResponse:
+        """Answer 500 without describing the failure to the caller.
+
+        The request id is the join: the client can quote it, and the operator
+        can find the traceback in their own log. Returning the exception text
+        instead would put source paths and internal structure into a response
+        that may be proxied, cached, or read by someone who is not the
+        operator.
+        """
+        request_id = uuid.uuid4().hex[:12]
+        logger.exception(
+            "unhandled error %s on %s %s", request_id, request.method, request.url.path
+        )
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={"detail": f"Internal error (request {request_id})"},
+        )
+
+    return app
+
+
+def _configured_origins(settings: Any) -> list[str]:
+    """Read the CORS allow-list, defaulting to nothing.
+
+    Read defensively: the setting is new, and an older `.env` that predates it
+    should start the server rather than fail to import.
+    """
+    raw = getattr(settings, "api_allowed_origins", "") or ""
+    return [origin.strip() for origin in raw.split(",") if origin.strip()]
