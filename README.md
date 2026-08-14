@@ -41,8 +41,11 @@ pip install -e ".[dev]"
 # Verify
 osint-profiler --version
 
-# Run tests
+# Run tests (~90s)
 pytest
+
+# With branch coverage, checked against the 90% floor in pyproject.toml
+pytest --cov
 ```
 
 ## Configuration
@@ -54,7 +57,9 @@ cp .env.example .env
 
 ## Status
 
-🚧 **Pre-alpha** — Active development. Phase 1 (Project Bootstrap) complete.
+🚧 **Pre-alpha** — Active development. The console pipeline is complete through
+Phase 53 (test expansion); the web interface is gated behind the Phase 55
+console release review and has not been started.
 
 ## License
 

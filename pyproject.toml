@@ -78,6 +78,27 @@ markers = [
     "security: Security tests",
 ]
 
+[tool.coverage.run]
+branch = true
+source = ["src/osint_profiler"]
+
+[tool.coverage.report]
+# Measured at Phase 53: 94% across the tree. Set at 90 rather than at the
+# current number so ordinary refactoring does not trip it, while a module
+# arriving with no tests at all still does.
+fail_under = 90
+show_missing = true
+exclude_also = [
+    # Import guards for the optional AI extra. A default checkout does not
+    # install it, so the except branch is the measured path and the import
+    # branch never runs — covering it would mean asserting on which extras
+    # happen to be installed.
+    "except ImportError:",
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
+    "\\.\\.\\.$",
+]
+
 [tool.ruff]
 target-version = "py312"
 line-length = 100
