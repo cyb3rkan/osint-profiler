@@ -73,6 +73,13 @@ osint-profiler = "osint_profiler.cli.main:app"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+# The frontend ships inside the package. Stated explicitly rather than left to
+# setuptools' inference: the assets are plain files with no build step, so a
+# packaging change that silently dropped them would install an API whose `/`
+# returns 404 and nothing else would notice.
+[tool.setuptools.package-data]
+"osint_profiler.api" = ["static/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]

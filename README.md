@@ -82,14 +82,25 @@ osint-profiler privacy delete -i <INVESTIGATION_ID> --purge
 
 `osint-profiler --help` lists all command groups.
 
-## HTTP API
+## Web Interface
 
-The same core engine, over HTTP. Install the extra and start it:
+The same core engine, in a browser. Install the extra and start it:
 
 ```bash
 pip install -e ".[api]"
-osint-profiler serve            # http://127.0.0.1:8000, docs at /docs
+osint-profiler serve            # http://127.0.0.1:8000
 ```
+
+Open <http://127.0.0.1:8000> for the interface, `/docs` for the API reference.
+
+The frontend has **no build step and no dependencies** — three plain files
+(HTML, CSS, JavaScript) served from the same origin as the API. No npm, no
+bundler, no CDN, no web font: nothing is fetched from anyone else, so opening
+a case tells no third party that you did. The source is short enough to read.
+
+Running an investigation stays a console operation
+(`osint-profiler investigate`); the page reads what a run produced, and says
+so rather than offering a button that quietly does less.
 
 **The server has no authentication.** It binds to loopback by default, and
 anyone who can reach the port can read every investigation in the configured
@@ -114,8 +125,8 @@ configuration will expose the subject's data to.
 ## Status
 
 🚧 **Pre-alpha** — The console platform is complete and reviewed as of Phase 55;
-the HTTP API landed in Phase 56. 2766 tests pass; 93% branch coverage. The web
-frontend (Phase 57+) has not been started.
+the HTTP API and web interface landed in Phases 56–57. 2786 tests pass; 93%
+branch coverage.
 
 Known limitations, stated because the platform's own rule is not to overstate:
 

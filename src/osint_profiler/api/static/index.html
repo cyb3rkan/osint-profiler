@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!--
+  No external references anywhere in this page: no CDN, no web font, no
+  analytics, no favicon fetched from elsewhere. §6 promises that nothing about
+  a subject reaches a third party, and a frontend that loads a script from
+  someone else's server discloses to that server every time an operator opens
+  a case. The referrer policy and CSP below make that structural rather than a
+  matter of discipline.
+-->
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'">
+<meta name="referrer" content="no-referrer">
+<title>OSINT Profiler</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<header class="bar">
+  <h1>OSINT Profiler</h1>
+  <div class="bar-right">
+    <span id="privacy-badge" class="badge" hidden></span>
+    <button id="disclosures-button" type="button" class="link">Where does data go?</button>
+  </div>
+</header>
+
+<!--
+  A single banner element, populated by script. Errors are shown, never
+  swallowed: an operator who cannot tell a failed request from an empty result
+  will read the second as a fact about the subject.
+-->
+<div id="banner" class="banner" hidden role="status" aria-live="polite"></div>
+
+<main>
+
+  <section class="panel">
+    <h2>1 · Engagement</h2>
+    <p class="note">
+      Authorization comes first. An investigation exists inside an engagement
+      or it does not exist.
+    </p>
+
+    <form id="engagement-form" class="row">
+      <label class="grow">
+        <span>Name</span>
+        <input id="engagement-name" required maxlength="200"
+               placeholder="Self assessment">
+      </label>
+      <label>
+        <span>Type</span>
+        <select id="engagement-type">
+          <option value="self_assessment">self assessment</option>
+          <option value="authorized_red_team">authorized red team</option>
+          <option value="synthetic_lab">synthetic lab</option>
+        </select>
+      </label>
+      <button type="submit">Create</button>
+    </form>
+
+    <label class="block">
+      <span>Existing engagement</span>
+      <select id="engagement-select"></select>
+    </label>
+  </section>
+
+  <section class="panel">
+    <h2>2 · Investigation</h2>
+
+    <form id="investigation-form" class="row">
+      <label class="grow">
+        <span>Title</span>
+        <input id="investigation-title" required maxlength="200"
+               placeholder="Case">
+      </label>
+      <label>
+        <span>Depth</span>
+        <select id="investigation-depth">
+          <option value="quick">quick</option>
+          <option value="standard" selected>standard</option>
+          <option value="deep">deep</option>
+        </select>
+      </label>
+      <button type="submit">Create</button>
+    </form>
+
+    <label class="block">
+      <span>Open investigation</span>
+      <select id="investigation-select"></select>
+    </label>
+  </section>
+
+  <section class="panel" id="case-panel" hidden>
+    <h2>3 · Seeds</h2>
+    <p class="note">
+      Strength matters more than count. Two distinctive seeds beat six common
+      ones.
+    </p>
+
+    <form id="seed-form" class="row">
+      <label>
+        <span>Type</span>
+        <select id="seed-type">
+          <option value="full_name">full name</option>
+          <option value="username">username</option>
+          <option value="email">email</option>
+          <option value="domain">domain</option>
+          <option value="website">website</option>
+          <option value="location">location</option>
+          <option value="affiliation">affiliation</option>
+        </select>
+      </label>
+      <label class="grow">
+        <span>Value</span>
+        <input id="seed-value" required maxlength="500">
+      </label>
+      <button type="submit">Add</button>
+    </form>
+
+    <ul id="seed-list" class="seeds"></ul>
+
+    <h2>4 · Intelligence gate</h2>
+    <p class="note">
+      Whether these seeds identify one person well enough to search on. A
+      closed gate is an answer, not a failure.
+    </p>
+    <div id="gate"></div>
+
+    <h2>5 · Result</h2>
+    <p class="note">
+      Running an investigation is a console operation
+      (<code>osint-profiler investigate</code>). This page reads what a run
+      produced.
+    </p>
+    <div class="row">
+      <button id="export-button" type="button">Load export</button>
+      <button id="delete-button" type="button" class="danger">Delete…</button>
+    </div>
+    <pre id="export-output" class="output" hidden></pre>
+  </section>
+
+</main>
+
+<dialog id="disclosures-dialog">
+  <h2>Where the subject's data goes</h2>
+  <div id="disclosures-body"></div>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+
+<dialog id="delete-dialog">
+  <h2>Delete this investigation?</h2>
+  <p id="delete-summary"></p>
+  <label class="checkbox">
+    <input type="checkbox" id="delete-purge">
+    <span>
+      Purge — rewrite the database so the bytes cannot be recovered. Without
+      this, rows leave the queries but may remain in the file.
+    </span>
+  </label>
+  <form method="dialog" class="row end">
+    <button value="cancel">Cancel</button>
+    <button value="confirm" class="danger">Delete</button>
+  </form>
+</dialog>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

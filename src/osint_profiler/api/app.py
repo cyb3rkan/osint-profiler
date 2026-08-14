@@ -23,11 +23,13 @@ from __future__ import annotations
 
 import logging
 import uuid
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from osint_profiler import __version__
 from osint_profiler.api.routes import engagements, investigations, reports
@@ -76,6 +78,8 @@ def create_app() -> FastAPI:
     app.include_router(investigations.router)
     app.include_router(reports.router)
 
+    _mount_frontend(app)
+
     @app.get("/health", tags=["meta"])
     def health() -> dict[str, Any]:
         """Liveness, and the two facts an operator checks first."""
@@ -105,6 +109,30 @@ def create_app() -> FastAPI:
         )
 
     return app
+
+
+def _mount_frontend(app: FastAPI) -> None:
+    """Serve the browser interface from this same origin (§57).
+
+    Same-origin is the point rather than a convenience: the page needs no CORS
+    grant, so the API's allow-list can stay empty, and there is no second host
+    an operator has to trust. The assets are plain files with no build step and
+    no external references — nothing is fetched from a CDN, which would tell
+    that CDN every time a case is opened.
+
+    Missing assets are not an error. The API is usable on its own, and an
+    operator who installed only the server should not have it refuse to start
+    because a directory of HTML is absent.
+    """
+    static = Path(__file__).parent / "static"
+    if not static.is_dir():  # pragma: no cover - only in a partial install
+        return
+
+    app.mount("/static", StaticFiles(directory=static), name="static")
+
+    @app.get("/", include_in_schema=False)
+    def index() -> FileResponse:
+        return FileResponse(static / "index.html")
 
 
 def _configured_origins(settings: Any) -> list[str]:
