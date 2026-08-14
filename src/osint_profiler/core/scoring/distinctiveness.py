@@ -118,11 +118,16 @@ def _assess_username(value: str) -> Distinctiveness:
         )
 
     score = 0.45
+    # Every fragment is a verb phrase so they read as one sentence in any
+    # combination. Mixing an adjective ("long") in among them produced
+    # "handle 'erkanx99' is contains digits" on the operator's screen — the
+    # scoring was right and the sentence explaining it was not, which is the
+    # half an operator actually reads.
     reasons = []
 
     if length >= DISTINCTIVE_HANDLE_LENGTH:
         score += 0.2
-        reasons.append("long")
+        reasons.append("is long")
     if _DIGIT_RE.search(value):
         score += 0.1
         reasons.append("contains digits")
@@ -130,9 +135,9 @@ def _assess_username(value: str) -> Distinctiveness:
         score += 0.1
         reasons.append("contains separators")
 
-    detail = ", ".join(reasons) if reasons else "of ordinary length"
+    detail = ", ".join(reasons) if reasons else "is of ordinary length"
     return Distinctiveness(
-        min(score, 0.9), f"handle {value!r} is {detail}, so likely personal"
+        min(score, 0.9), f"handle {value!r} {detail}, so likely personal"
     )
 
 

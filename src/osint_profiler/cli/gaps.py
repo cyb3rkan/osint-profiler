@@ -56,7 +56,13 @@ def show(
         False, "--high-only", help="Show only gaps that most affect the picture."
     ),
 ) -> None:
-    """Report what an investigation cannot currently support."""
+    """Report what an investigation cannot currently support.
+
+    Exits 2 when a high-priority gap is present, so a pipeline can refuse to
+    ship a report whose picture has consequential holes in it. That is the
+    ordinary state of a fresh investigation, not an error — a run that has
+    only just collected will almost always exit 2 here.
+    """
     report = _analyse(investigation)
 
     console.print(

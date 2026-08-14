@@ -71,7 +71,7 @@ from osint_profiler.core.expansion.scorer import (
 )
 from osint_profiler.core.gaps.engine import GapEngine
 from osint_profiler.core.graph.builder import BuildReport, build
-from osint_profiler.core.graph.service import KnowledgeGraph
+from osint_profiler.core.graph.service import GraphSummary, KnowledgeGraph
 from osint_profiler.core.investigation.service import (
     InvestigationError,
     InvestigationService,
@@ -596,10 +596,7 @@ class InvestigationOrchestrator:
         summary = graph.summary()
         result.entities_added = summary.node_count
         result.relations_added = summary.edge_count
-        result.notes.append(
-            f"graph holds {summary.node_count} nodes and {summary.edge_count} edges "
-            f"from {summary.evidence_count} observations"
-        )
+        result.notes.append(describe_graph_note(summary))
 
         if summary.isolated_nodes:
             # A node nothing connects to is usually a collector producing
@@ -1159,6 +1156,19 @@ _FREE_PHASES: frozenset[Phase] = frozenset(
         Phase.ANALYSIS,
     }
 )
+
+
+def describe_graph_note(summary: GraphSummary) -> str:
+    """The line reporting what the correlation phase built.
+
+    Named rather than inlined so its wording can be tested: an offline run
+    collects nothing, so every count is zero, and the singular case — where
+    "1 edges" appears — never occurs in an end-to-end test.
+    """
+    return (
+        f"graph holds {summary.node_count} node(s) and {summary.edge_count} "
+        f"edge(s) from {summary.evidence_count} observation(s)"
+    )
 
 
 def subject_of(investigation: Investigation) -> str:

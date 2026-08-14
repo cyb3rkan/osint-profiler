@@ -76,6 +76,10 @@ markers = [
     "unit: Unit tests (no network, no cost)",
     "integration: Integration tests",
     "security: Security tests",
+    # Drives the CLI in the order an operator uses it, against one shared
+    # database. Offline like everything else: the suite blocks name
+    # resolution, which is also the most common real configuration.
+    "acceptance: Console workflow tests (§54)",
 ]
 
 [tool.coverage.run]

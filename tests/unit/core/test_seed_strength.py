@@ -9,6 +9,7 @@ from __future__ import annotations
 import pytest
 
 from osint_profiler.core.models import Seed, SeedType
+from osint_profiler.core.scoring.distinctiveness import assess
 from osint_profiler.core.scoring.seed_strength import (
     SeedStrengthLevel,
     SeedStrengthScorer,
@@ -228,3 +229,36 @@ class TestThresholdInjection:
         assert SeedStrengthScorer().score(seeds).opens_intelligence_mode
         strict = SeedStrengthScorer(strong_threshold=0.95)
         assert not strict.score(seeds).opens_intelligence_mode
+
+
+class TestExplanationsReadAsSentences:
+    """The reason is shown to the operator (§54), so it has to parse.
+
+    Found by walking the CLI as an operator: the fragments mixed an adjective
+    ("long") with verb phrases ("contains digits") behind a single "is", so any
+    handle whose only distinguishing feature was digits or separators rendered
+    as "handle 'erkanx99' is contains digits". The score was right; the
+    sentence explaining it was not, and the sentence is the half an operator
+    acts on.
+    """
+
+    @pytest.mark.parametrize(
+        "handle",
+        [
+            "erkanx99",           # digits only
+            "user_name",          # separators only
+            "averylonghandle",    # length only
+            "erkan_x99_dev",      # all three
+            "xyzqrs",             # none of them
+        ],
+    )
+    def test_no_handle_explanation_doubles_its_verb(self, handle: str) -> None:
+        reason = assess(SeedType.USERNAME, handle).reason
+
+        assert "is contains" not in reason, reason
+        assert "is is" not in reason, reason
+
+    def test_the_explanation_still_names_the_reason(self) -> None:
+        """Grammatical and empty would be no better than ungrammatical."""
+        assert "contains digits" in assess(SeedType.USERNAME, "erkanx99").reason
+        assert "is long" in assess(SeedType.USERNAME, "averylonghandle").reason
