@@ -26,32 +26,15 @@ from osint_profiler.core.providers.search.service import (
 from osint_profiler.core.security.http_client import (
     BudgetExhaustedError,
     HttpClientError,
-    SecureHttpClient,
 )
-from osint_profiler.core.security.net_guard import (
-    BlockedAddressError,
-    ResolvedTarget,
-    check_url,
-)
+from tests.unit.core._http_stub import PatchedClient
 
 #: Applied per class rather than to the module: the collector-context tests
 #: below are synchronous, and a module-wide marker warns on every one of them.
 asyncio_test = pytest.mark.asyncio
 
 
-def public_resolver(host: str, port: int) -> list[str]:
-    """Pretend every hostname resolves to one public address."""
-    return ["93.184.216.34"]
-
-
-class _PatchedClient(SecureHttpClient):
-    """Client whose guard uses a stub resolver instead of real DNS."""
-
-    def _guard(self, url: str) -> ResolvedTarget:
-        try:
-            return check_url(url, policy=self.policy, resolver=public_resolver)
-        except BlockedAddressError as exc:
-            raise HttpClientError(f"Blocked: {exc}") from exc
+_PatchedClient = PatchedClient
 
 
 def _provider(**kwargs: object) -> MockSearchProvider:

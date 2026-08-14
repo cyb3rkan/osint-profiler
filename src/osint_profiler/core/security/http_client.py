@@ -207,7 +207,7 @@ class SecureHttpClient:
 
         while True:
             target = self._guard(current)
-            response = await self._request_with_retries(current, target.host)
+            response = await self._request_with_retries(current, target)
 
             if response.status_code in {301, 302, 303, 307, 308}:
                 location = response.headers.get("location")
@@ -256,7 +256,9 @@ class SecureHttpClient:
         except BlockedAddressError as exc:
             raise HttpClientError(f"Blocked: {exc}") from exc
 
-    async def _request_with_retries(self, url: str, host: str) -> httpx.Response:
+    async def _request_with_retries(
+        self, url: str, target: ResolvedTarget
+    ) -> httpx.Response:
         """Issue one request, retrying transient failures with backoff."""
         assert self._client is not None
         assert self._semaphore is not None
@@ -266,9 +268,9 @@ class SecureHttpClient:
 
         for attempt in range(self.config.max_retries + 1):
             async with self._semaphore:
-                await self._limiter.acquire(host)
+                await self._limiter.acquire(target.host)
                 try:
-                    request = self._client.build_request("GET", url)
+                    request = self._pinned_request(url, target)
                     response = await self._client.send(request, stream=True)
                 except httpx.HTTPError as exc:
                     last_error = exc
@@ -289,6 +291,43 @@ class SecureHttpClient:
                 await asyncio.sleep(self._backoff(attempt))
 
         raise HttpClientError(f"Request to {url} failed: {last_error}")
+
+    def _pinned_request(self, url: str, target: ResolvedTarget) -> httpx.Request:
+        """Build a request aimed at the address the guard actually approved.
+
+        This is what makes the guard a guard rather than an advisory. Checking
+        a hostname and then handing the *hostname* to the client leaves two
+        separate DNS lookups: the one the guard validated, and the one the
+        connection uses. An attacker who controls the zone answers the first
+        with a public address and the second with 127.0.0.1, and every check
+        above passes while the connection lands inside the perimeter. The
+        window is small and entirely under the attacker's control, since they
+        choose the TTL.
+
+        So the connection is aimed at the validated IP and the original host is
+        restored in the `Host` header — the server still routes by name, and
+        name resolution happens exactly once, on the address that was checked.
+
+        TLS is the reason `sni_hostname` is set alongside. Connecting to an IP
+        would otherwise present that IP for certificate validation, which fails
+        against any certificate issued for a name. Verification stays on, and
+        stays against the hostname the operator asked for.
+        """
+        assert self._client is not None
+
+        parsed = httpx.URL(url)
+        connect_host = f"[{target.ip}]" if ":" in target.ip else target.ip
+
+        request = self._client.build_request(
+            "GET",
+            parsed.copy_with(host=connect_host, port=target.port),
+            # Without this the server sees the bare IP and serves whatever its
+            # default virtual host is, which is a different page from the one
+            # the investigation asked for.
+            headers={"Host": parsed.netloc.decode("ascii")},
+        )
+        request.extensions = {**request.extensions, "sni_hostname": target.host}
+        return request
 
     def _backoff(self, attempt: int) -> float:
         """Exponential backoff with jitter.

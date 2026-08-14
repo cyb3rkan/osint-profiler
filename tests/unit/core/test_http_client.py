@@ -18,19 +18,10 @@ from osint_profiler.core.security.http_client import (
     ResponseTooLargeError,
     SecureHttpClient,
 )
-from osint_profiler.core.security.net_guard import (
-    BlockedAddressError,
-    NetworkPolicy,
-    ResolvedTarget,
-    check_url,
-)
+from osint_profiler.core.security.net_guard import NetworkPolicy
+from tests.unit.core._http_stub import PatchedClient
 
 pytestmark = pytest.mark.asyncio
-
-
-def public_resolver(host: str, port: int) -> list[str]:
-    """Pretend every hostname resolves to one public address."""
-    return ["93.184.216.34"]
 
 
 @pytest.fixture
@@ -38,14 +29,10 @@ def policy() -> NetworkPolicy:
     return NetworkPolicy()
 
 
-class _PatchedClient(SecureHttpClient):
-    """Client whose guard uses a stub resolver instead of real DNS."""
-
-    def _guard(self, url: str) -> ResolvedTarget:
-        try:
-            return check_url(url, policy=self.policy, resolver=public_resolver)
-        except BlockedAddressError as exc:
-            raise HttpClientError(f"Blocked: {exc}") from exc
+#: Address pinning is lifted in the stub so respx can match on the hostname
+#: under test. The pin itself is exercised in
+#: `tests/security/test_address_pinning.py`, against the real method.
+_PatchedClient = PatchedClient
 
 
 class TestBasicFetch:

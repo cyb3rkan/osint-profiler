@@ -17,12 +17,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from tests.unit.core.test_visual_inspect import (
-    ascii_entry,
-    build_exif,
-    build_jpeg,
-    build_png,
-)
 
 from osint_profiler.core.collectors.base import CollectorContext
 from osint_profiler.core.collectors.visual.collector import (
@@ -43,6 +37,12 @@ from osint_profiler.core.models import (
 )
 from osint_profiler.core.security.http_client import HttpClientError
 from osint_profiler.core.visual.ocr import NullOcrEngine, OcrEngine, OcrResult, OcrTextBlock
+from tests.unit.core.test_visual_inspect import (
+    ascii_entry,
+    build_exif,
+    build_jpeg,
+    build_png,
+)
 
 pytestmark = pytest.mark.asyncio
 

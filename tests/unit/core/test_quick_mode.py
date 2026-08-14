@@ -34,29 +34,12 @@ from osint_profiler.core.orchestrator.engine import (
     OrchestratorContext,
 )
 from osint_profiler.core.orchestrator.model import Phase, StopReason
-from osint_profiler.core.security.http_client import HttpClientError, SecureHttpClient
-from osint_profiler.core.security.net_guard import (
-    BlockedAddressError,
-    ResolvedTarget,
-    check_url,
-)
+from tests.unit.core._http_stub import PatchedClient
 
 pytestmark = pytest.mark.asyncio
 
 
-def public_resolver(host: str, port: int) -> list[str]:
-    """Pretend every hostname resolves to one public address."""
-    return ["93.184.216.34"]
-
-
-class _PatchedClient(SecureHttpClient):
-    """Client whose guard uses a stub resolver instead of real DNS."""
-
-    def _guard(self, url: str) -> ResolvedTarget:
-        try:
-            return check_url(url, policy=self.policy, resolver=public_resolver)
-        except BlockedAddressError as exc:
-            raise HttpClientError(f"Blocked: {exc}") from exc
+_PatchedClient = PatchedClient
 
 
 def engagement() -> Engagement:

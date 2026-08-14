@@ -17,7 +17,6 @@ from __future__ import annotations
 from uuid import uuid4
 
 import pytest
-from tests.unit.core.test_visual_inspect import ascii_entry, build_exif, build_jpeg
 
 from osint_profiler.core.collectors.registry import CollectorRegistry
 from osint_profiler.core.collectors.visual.collector import VisualCollector
@@ -37,6 +36,7 @@ from osint_profiler.core.orchestrator.engine import (
     OrchestratorContext,
 )
 from osint_profiler.core.orchestrator.model import Phase
+from tests.unit.core.test_visual_inspect import ascii_entry, build_exif, build_jpeg
 
 pytestmark = pytest.mark.asyncio
 
