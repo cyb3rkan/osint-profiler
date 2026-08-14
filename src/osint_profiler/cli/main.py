@@ -29,12 +29,13 @@ from osint_profiler.cli import graph as graph_cli
 from osint_profiler.cli import investigate as investigate_cli
 from osint_profiler.cli import investigation as investigation_cli
 from osint_profiler.cli import planner as planner_cli
+from osint_profiler.cli import privacy as privacy_cli
 from osint_profiler.cli import report as report_cli
 from osint_profiler.cli import seed as seed_cli
 from osint_profiler.cli import timeline as timeline_cli
 from osint_profiler.cli import tree as tree_cli
 from osint_profiler.cli import visual as visual_cli
-from osint_profiler.config import get_settings
+from osint_profiler.config import PrivacyMode, get_settings
 from osint_profiler.core.providers.ai.factory import (
     available_provider_names as ai_provider_names,
 )
@@ -68,6 +69,7 @@ app.add_typer(budget_cli.app, name="budget")
 app.add_typer(expansion_cli.app, name="expansion")
 app.add_typer(planner_cli.app, name="plan")
 app.add_typer(visual_cli.app, name="visual")
+app.add_typer(privacy_cli.app, name="privacy")
 # Registered as a command rather than a group: the timeline is one view, and
 # making an operator type `timeline show` would be noise for no gain.
 app.command("timeline")(timeline_cli.show)
@@ -213,6 +215,38 @@ def _missing_ai_requirement() -> str:
     return ""
 
 
+def _privacy_mode_status(mode: PrivacyMode) -> str:
+    """Report the mode, and whether the configuration actually honours it.
+
+    The setting used to be printed bare. An operator reading `strict_local`
+    concluded their work stayed on the machine, and was wrong the moment a
+    provider key was configured — the mode is a label and nothing enforces it.
+    A privacy control that only describes itself converts caution into false
+    confidence, so where the label and the wiring disagree, the disagreement
+    is what gets printed.
+    """
+    if mode is not PrivacyMode.STRICT_LOCAL:
+        return mode.value
+
+    remote = [
+        name
+        for name, ready in (
+            ("search", bool(available_provider_names())),
+            ("AI", bool(ai_provider_names())),
+        )
+        if ready
+    ]
+
+    if not remote:
+        return f"{mode.value} [green](nothing configured to leave)[/green]"
+
+    return (
+        f"{mode.value} [red](not enforced)[/red] "
+        f"[dim]· {' and '.join(remote)} provider(s) will see target data — "
+        "run `privacy disclosures`[/dim]"
+    )
+
+
 @app.command("status")
 def status() -> None:
     """Show the current runtime configuration and readiness of the platform."""
@@ -229,7 +263,7 @@ def status() -> None:
     table = Table(box=None)
     table.add_column("Setting", style="bold")
     table.add_column("Value")
-    table.add_row("Privacy mode", settings.privacy_mode.value)
+    table.add_row("Privacy mode", _privacy_mode_status(settings.privacy_mode))
     table.add_row("Default depth", settings.default_depth.value)
     table.add_row("Database", settings.database_url)
     table.add_row("Max cost", f"${settings.max_cost:.2f}")

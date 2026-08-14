@@ -8,6 +8,8 @@ from pathlib import Path
 import pytest
 
 from osint_profiler.core.evidence.service import (
+    MAX_RAW_VALUE_CHARS,
+    TRUNCATION_MARKER,
     EvidenceError,
     EvidenceService,
     content_fingerprint,
@@ -478,3 +480,71 @@ class TestStorageIntegration:
 
         assert again.is_duplicate is True
         assert len(reloaded.list_evidence()) == 1
+
+
+class TestRawTextIsBounded:
+    """§17, §52: raw source text is kept, but not in unlimited quantity.
+
+    A page carries far more than the observation drawn from it — other people's
+    names, contact details, whatever else the site published — and none of that
+    was asked for. Storing it whole turns every fetch into an indefinite copy
+    of someone else's page inside a file about one person.
+    """
+
+    def submit(self, raw: str) -> str:
+        service = EvidenceService()
+        intake = service.submit(
+            source_type="website",
+            collector="website",
+            raw_value=raw,
+            data_type=EvidenceType.OBSERVATION,
+            normalized_value="normalized",
+        )
+        return intake.evidence.raw_value
+
+    def test_text_within_the_limit_is_untouched(self) -> None:
+        """Truncation must not touch the ordinary case, which is all of them."""
+        assert self.submit("Erkan Şahin, Istanbul") == "Erkan Şahin, Istanbul"
+
+    def test_a_long_page_is_truncated(self) -> None:
+        stored = self.submit("word " * 500_000)
+
+        assert len(stored) < MAX_RAW_VALUE_CHARS + len(TRUNCATION_MARKER) + 1
+
+    def test_truncation_is_marked(self) -> None:
+        """So a reader checking provenance never mistakes a cut passage for
+        the whole of what the source said."""
+        stored = self.submit("word " * 500_000)
+
+        assert stored.endswith(TRUNCATION_MARKER)
+
+    def test_truncation_prefers_a_word_boundary(self) -> None:
+        """Nothing reasons over this text, but an operator reads it, and a cut
+        mid-word reads as corrupted data rather than as a limit."""
+        stored = self.submit("word " * 500_000)
+        body = stored[: -len(TRUNCATION_MARKER)]
+
+        assert body.endswith("word")
+
+    def test_text_with_no_word_boundaries_is_still_truncated(self) -> None:
+        """A boundary search that found nothing must not cut back to nothing."""
+        stored = self.submit("X" * 500_000)
+
+        assert stored.endswith(TRUNCATION_MARKER)
+        assert len(stored) > MAX_RAW_VALUE_CHARS - 200
+
+    def test_the_normalized_value_is_never_truncated(self) -> None:
+        """It is what the platform reasons over; cutting it damages findings
+        rather than reducing spill."""
+        service = EvidenceService()
+        long_normalized = "n" * (MAX_RAW_VALUE_CHARS * 2)
+
+        intake = service.submit(
+            source_type="website",
+            collector="website",
+            raw_value="short",
+            data_type=EvidenceType.OBSERVATION,
+            normalized_value=long_normalized,
+        )
+
+        assert intake.evidence.normalized_value == long_normalized

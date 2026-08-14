@@ -1,0 +1,251 @@
+"""CLI tests for privacy disclosure and erasure (§52).
+
+The disclosure command exists because an operator trusted a label. These tests
+protect the correction: that the screen tells them where their subject's data
+actually goes, and says so most loudly in the case where their configuration
+and their belief have come apart.
+
+The delete command's tests care about one thing above the rest — that a
+destructive action confirms first, and that the guarantee it reports is the one
+it actually provides.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from osint_profiler.cli.main import app
+from osint_profiler.core.models import (
+    Confidence,
+    Evidence,
+    EvidenceType,
+    SourceReliability,
+    VerificationState,
+)
+from osint_profiler.core.storage.sqlite import SQLiteStore
+
+runner = CliRunner()
+
+TRACER = "TRACER-STRING-9911"
+
+
+def flat(text: str) -> str:
+    """Rich wraps at the terminal width; joins make assertions readable."""
+    return " ".join(text.split())
+
+
+@pytest.fixture(autouse=True)
+def isolated_database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    database = tmp_path / "cli.db"
+    monkeypatch.setenv("OSINT_DATABASE_URL", f"sqlite:///{database}")
+    return database
+
+
+@pytest.fixture
+def investigation_id() -> str:
+    engagement = runner.invoke(
+        app, ["engagement", "create", "--name", "Privacy host"]
+    )
+    match = re.search(r"Created engagement\s+(\S+)", engagement.output)
+    assert match, engagement.output
+
+    created = runner.invoke(
+        app,
+        [
+            "investigation",
+            "create",
+            "--engagement",
+            match.group(1),
+            "--title",
+            "Case",
+        ],
+    )
+    found = re.search(r"Created investigation\s+(\S+)", created.output)
+    assert found, created.output
+    return found.group(1)
+
+
+def _add_evidence(investigation_id: str, database: Path) -> None:
+    """Store one observation carrying a recognisable byte string."""
+    SQLiteStore(database).evidence.save(
+        investigation_id,
+        Evidence(
+            id="ev-1",
+            source_type="github",
+            source_url="https://github.com/x",
+            collector="github",
+            data_type=EvidenceType.PROFILE,
+            raw_value=TRACER,
+            normalized_value="x",
+            confidence=Confidence(score=0.6),
+            source_reliability=SourceReliability.HIGH,
+            verification_state=VerificationState.VERIFIED,
+        ),
+    )
+
+
+class TestDisclosures:
+    def test_a_run_with_no_providers_says_nothing_leaves(self) -> None:
+        result = runner.invoke(app, ["privacy", "disclosures"])
+
+        output = flat(result.output)
+        assert result.exit_code == 0
+        # Sites still see fetches; what must be absent is a configured vendor.
+        assert "Search provider" not in output
+        assert "AI provider" not in output
+
+    def test_the_developer_promise_is_always_stated(self) -> None:
+        result = runner.invoke(app, ["privacy", "disclosures"])
+
+        assert "sends nothing to its developers" in flat(result.output)
+
+    def test_a_configured_search_key_appears_as_a_disclosure(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("BRAVE_API_KEY", "test-key-not-real")
+
+        result = runner.invoke(app, ["privacy", "disclosures"])
+
+        assert "Search provider" in flat(result.output)
+
+    def test_a_contradicted_mode_is_called_out(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The failure this command was written for: a label that outranks the
+        wiring in an operator's head while having no authority over it."""
+        monkeypatch.setenv("BRAVE_API_KEY", "test-key-not-real")
+        monkeypatch.setenv("OSINT_PRIVACY_MODE", "strict_local")
+
+        result = runner.invoke(app, ["privacy", "disclosures"])
+
+        output = flat(result.output)
+        assert "is not enforced" in output
+        assert "unset the provider keys" in output
+
+    def test_the_dns_resolver_is_named(self) -> None:
+        """It learns which domains an investigation is interested in."""
+        result = runner.invoke(app, ["privacy", "disclosures"])
+
+        assert "DNS resolver" in flat(result.output)
+
+
+class TestStatusStopsReassuring:
+    def test_strict_local_with_no_providers_reads_as_honoured(self) -> None:
+        result = runner.invoke(app, ["status"])
+
+        assert "nothing configured to leave" in flat(result.output)
+
+    def test_strict_local_with_a_provider_reads_as_unenforced(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("BRAVE_API_KEY", "test-key-not-real")
+
+        result = runner.invoke(app, ["status"])
+
+        output = flat(result.output)
+        assert "not enforced" in output
+        assert "privacy disclosures" in output
+
+
+class TestDeletion:
+    def test_an_unknown_investigation_is_refused(self) -> None:
+        result = runner.invoke(app, ["privacy", "delete", "-i", "nope", "--yes"])
+
+        assert result.exit_code == 1
+        assert "No investigation" in flat(result.output)
+
+    def test_deletion_removes_the_investigation(
+        self, investigation_id: str, isolated_database: Path
+    ) -> None:
+        _add_evidence(investigation_id, isolated_database)
+
+        result = runner.invoke(
+            app, ["privacy", "delete", "-i", investigation_id, "--yes"]
+        )
+
+        assert result.exit_code == 0
+        assert SQLiteStore(isolated_database).investigations.get(
+            investigation_id
+        ) is None
+
+    def test_what_was_removed_is_reported(
+        self, investigation_id: str, isolated_database: Path
+    ) -> None:
+        _add_evidence(investigation_id, isolated_database)
+
+        result = runner.invoke(
+            app, ["privacy", "delete", "-i", investigation_id, "--yes"]
+        )
+
+        assert "1 evidence" in flat(result.output)
+
+    def test_a_destructive_command_confirms_first(
+        self, investigation_id: str, isolated_database: Path
+    ) -> None:
+        """Declining must leave the investigation intact."""
+        _add_evidence(investigation_id, isolated_database)
+
+        result = runner.invoke(
+            app, ["privacy", "delete", "-i", investigation_id], input="n\n"
+        )
+
+        assert "Nothing was deleted" in flat(result.output)
+        assert SQLiteStore(isolated_database).investigations.get(
+            investigation_id
+        ) is not None
+
+    def test_the_prompt_states_what_will_be_lost(
+        self, investigation_id: str, isolated_database: Path
+    ) -> None:
+        """An operator confirming against an identifier cannot weigh it."""
+        _add_evidence(investigation_id, isolated_database)
+
+        result = runner.invoke(
+            app, ["privacy", "delete", "-i", investigation_id], input="n\n"
+        )
+
+        assert "1 evidence record" in flat(result.output)
+
+
+class TestPurge:
+    def test_a_plain_delete_admits_the_bytes_may_remain(
+        self, investigation_id: str, isolated_database: Path
+    ) -> None:
+        """Rows leaving a query is not bytes leaving a file, and only the
+        operator can decide whether the difference matters to them."""
+        _add_evidence(investigation_id, isolated_database)
+
+        result = runner.invoke(
+            app, ["privacy", "delete", "-i", investigation_id, "--yes"]
+        )
+
+        output = flat(result.output)
+        assert "may remain" in output
+        assert "--purge" in output
+
+    def test_a_plain_delete_leaves_the_bytes(
+        self, investigation_id: str, isolated_database: Path
+    ) -> None:
+        _add_evidence(investigation_id, isolated_database)
+
+        runner.invoke(app, ["privacy", "delete", "-i", investigation_id, "--yes"])
+
+        assert TRACER.encode() in isolated_database.read_bytes()
+
+    def test_purge_removes_the_bytes(
+        self, investigation_id: str, isolated_database: Path
+    ) -> None:
+        """The assertion that makes the stronger promise real."""
+        _add_evidence(investigation_id, isolated_database)
+
+        result = runner.invoke(
+            app, ["privacy", "delete", "-i", investigation_id, "--yes", "--purge"]
+        )
+
+        assert result.exit_code == 0
+        assert TRACER.encode() not in isolated_database.read_bytes()
+        assert "rewritten" in flat(result.output)

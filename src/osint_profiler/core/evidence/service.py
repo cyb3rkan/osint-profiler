@@ -12,6 +12,13 @@ rather than by whoever happened to call this service.
 The second is provenance. Every evidence record must be able to answer "where
 did this come from?" — the source, the collector, when it was collected, and
 when the source itself claims it was observed.
+
+The third is minimisation (§17, §52). Raw source text is kept because
+provenance sometimes needs the original wording, but it is kept *bounded*. A
+page carries far more than the observation drawn from it — other people's
+names, contact details, whatever else the site happened to publish — and none
+of that was asked for. Storing it in full turns every fetch into an
+indefinite copy of someone else's page inside a file about one person.
 """
 
 from __future__ import annotations
@@ -46,6 +53,20 @@ DEFAULT_CONFIDENCE_BY_RELIABILITY = {
 }
 
 
+#: How much raw source text one evidence record keeps.
+#:
+#: Generous enough to hold the passage a finding was drawn from — a bio, a
+#: profile blurb, the paragraph naming an employer — and far short of a page.
+#: Truncation is the right response rather than rejection: the observation is
+#: still valid, and refusing it would lose a real finding to protect against
+#: storing too much of the page it came from.
+MAX_RAW_VALUE_CHARS = 4000
+
+#: Appended where text was cut, so a reader of the raw value never mistakes a
+#: truncated passage for the whole of what the source said.
+TRUNCATION_MARKER = " […truncated]"
+
+
 class EvidenceError(ValueError):
     """Raised when evidence input is invalid."""
 
@@ -75,6 +96,31 @@ def content_fingerprint(
     canonical = " ".join(unicodedata.normalize("NFC", normalized_value).split()).lower()
     payload = f"{source_type.strip().lower()}\x00{data_type.value}\x00{canonical}"
     return sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _bounded(raw: str) -> str:
+    """Keep raw source text within the storage limit (§17, §52).
+
+    Applied to the raw value only. The normalized value is what the platform
+    reasons over and is short by construction; truncating it would damage
+    findings rather than reduce spill.
+
+    Cut at a word boundary where one is near the limit, so the stored passage
+    ends mid-sentence rather than mid-word. Nothing reasons over this text, but
+    an operator reads it when checking provenance, and a fragment ending in
+    "he was appointed Dir" reads as corrupted data rather than as a cut.
+    """
+    if len(raw) <= MAX_RAW_VALUE_CHARS:
+        return raw
+
+    head = raw[:MAX_RAW_VALUE_CHARS]
+    boundary = head.rfind(" ")
+    # Only honour a boundary in the last stretch; a document with no spaces at
+    # all would otherwise be cut back to nothing.
+    if boundary > MAX_RAW_VALUE_CHARS - 200:
+        head = head[:boundary]
+
+    return head.rstrip() + TRUNCATION_MARKER
 
 
 @dataclass(slots=True)
@@ -207,7 +253,7 @@ class EvidenceService:
             observed_at=observed_at,
             content_hash=fingerprint,
             data_type=data_type,
-            raw_value=raw_value.strip(),
+            raw_value=_bounded(raw_value.strip()),
             normalized_value=normalized,
             confidence=Confidence(score=score, explanation=explanation),
             source_reliability=source_reliability,
