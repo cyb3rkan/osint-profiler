@@ -1,0 +1,588 @@
+"""Critic tests.
+
+§37 makes this pass mandatory, and the design turns on one split: most defects
+are computable and one needs a reader. These tests hold both halves.
+
+The deterministic half matters most. It runs whether or not anyone configured
+a model, which is the ordinary state of this platform — a quality control that
+only works with an API key is not quality control. So every rule check is
+tested with no provider at all.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from osint_profiler.core.analysts.critic import (
+    MAX_REVIEWED,
+    WEAK_SOURCE_CEILING,
+    Critic,
+    CriticReport,
+    Defect,
+)
+from osint_profiler.core.models import (
+    Confidence,
+    Evidence,
+    EvidenceType,
+    Inference,
+    SourceReliability,
+)
+from osint_profiler.core.providers.ai.base import AIFinding
+from osint_profiler.core.providers.ai.mock import MockAIProvider
+from osint_profiler.core.providers.ai.service import AIProviderRegistry, AIService
+
+ASYNC = pytest.mark.asyncio
+
+
+def make_evidence(
+    evidence_id: str = "ev-1",
+    value: str = "a public claim",
+    *,
+    reliability: SourceReliability = SourceReliability.HIGH,
+    source_url: str = "",
+) -> Evidence:
+    return Evidence(
+        id=evidence_id,
+        source_type="web",
+        source_url=source_url or f"https://example.test/{evidence_id}",
+        collector="website",
+        content_hash="a" * 64,
+        data_type=EvidenceType.OBSERVATION,
+        raw_value=value,
+        normalized_value=value,
+        confidence=Confidence(score=0.7, explanation="observed"),
+        source_reliability=reliability,
+    )
+
+
+def make_inference(
+    claim: str = "The subject maintains a public GitHub profile",
+    *,
+    evidence_ids: list[str] | None = None,
+    confidence: float = 0.7,
+    reasoning: str = "the profile is linked from the personal site",
+    inference_id: str = "inf-1",
+) -> Inference:
+    return Inference(
+        id=inference_id,
+        claim=claim,
+        confidence=Confidence(score=confidence, explanation="from a model"),
+        evidence_ids=evidence_ids if evidence_ids is not None else ["ev-1"],
+        produced_by="mock",
+        reasoning_summary=reasoning,
+    )
+
+
+def critic_with(findings: list[AIFinding] | None = None, **kwargs: object) -> Critic:
+    provider = MockAIProvider(
+        default_findings=findings or [], **kwargs  # type: ignore[arg-type]
+    )
+    registry = AIProviderRegistry()
+    registry.register(provider)
+    return Critic(ai=AIService(registry=registry))
+
+
+# ---------------------------------------------------------------------------
+# The deterministic pass — runs with no model at all
+# ---------------------------------------------------------------------------
+
+
+@ASYNC
+class TestPhantomCitations:
+    async def test_a_claim_citing_uncollected_evidence_is_flagged(self):
+        """The worst case: a claim that looks supported and is not."""
+        critic = Critic()  # no AI at all
+
+        report = await critic.review(
+            [make_inference(evidence_ids=["ev-imaginary"])], [make_evidence("ev-1")]
+        )
+
+        assert report.of_defect(Defect.PHANTOM_CITATION)
+        assert not report.is_clean
+
+    async def test_the_phantom_ids_are_named(self):
+        critic = Critic()
+
+        report = await critic.review(
+            [make_inference(evidence_ids=["ev-nope"])], [make_evidence("ev-1")]
+        )
+
+        assert "ev-nope" in report.critiques[0].detail
+
+    async def test_a_phantom_citation_stops_further_checks(self):
+        """Computing confidence from citations already known bad compounds it."""
+        critic = Critic()
+        inference = make_inference(
+            evidence_ids=["ev-imaginary"], confidence=0.99, reasoning="x"
+        )
+
+        report = await critic.review([inference], [make_evidence("ev-1")])
+
+        assert len(report.critiques) == 1
+        assert report.critiques[0].defect is Defect.PHANTOM_CITATION
+
+    async def test_a_real_citation_passes(self):
+        critic = Critic()
+
+        report = await critic.review(
+            [make_inference(evidence_ids=["ev-1"])], [make_evidence("ev-1")]
+        )
+
+        assert not report.of_defect(Defect.PHANTOM_CITATION)
+
+
+@ASYNC
+class TestOverconfidence:
+    async def test_high_confidence_on_weak_sources_is_flagged(self):
+        critic = Critic()
+        weak = make_evidence("ev-1", reliability=SourceReliability.LOW)
+
+        report = await critic.review(
+            [make_inference(confidence=0.95)], [weak]
+        )
+
+        assert report.of_defect(Defect.OVERCONFIDENT)
+
+    async def test_the_same_claim_on_a_strong_source_passes(self):
+        critic = Critic()
+        strong = make_evidence("ev-1", reliability=SourceReliability.HIGH)
+
+        report = await critic.review([make_inference(confidence=0.95)], [strong])
+
+        assert not report.of_defect(Defect.OVERCONFIDENT)
+
+    async def test_a_modest_claim_on_weak_sources_passes(self):
+        """A claim that already says it is uncertain is not overconfident."""
+        critic = Critic()
+        weak = make_evidence("ev-1", reliability=SourceReliability.LOW)
+
+        report = await critic.review(
+            [make_inference(confidence=WEAK_SOURCE_CEILING)], [weak]
+        )
+
+        assert not report.of_defect(Defect.OVERCONFIDENT)
+
+    @pytest.mark.parametrize("confidence", [0.5, 0.7, 0.8])
+    async def test_an_ordinary_claim_on_a_weak_source_is_not_flagged(
+        self, confidence: float
+    ):
+        """Low reliability means weak, not worthless.
+
+        Calibration regression: a ceiling at the midpoint flagged every
+        ordinary claim on a low-reliability source, which buried the real
+        cases — including a circular-reasoning defect on the same claim.
+        """
+        critic = Critic()
+        weak = make_evidence("ev-1", reliability=SourceReliability.LOW)
+
+        report = await critic.review(
+            [make_inference(confidence=confidence)], [weak]
+        )
+
+        assert not report.of_defect(Defect.OVERCONFIDENT)
+
+    async def test_near_certainty_on_weak_sources_is_still_flagged(self):
+        """The case the rule exists for."""
+        critic = Critic()
+        weak = make_evidence("ev-1", reliability=SourceReliability.LOW)
+
+        report = await critic.review([make_inference(confidence=0.95)], [weak])
+
+        assert report.of_defect(Defect.OVERCONFIDENT)
+
+    async def test_one_strong_source_among_weak_ones_passes(self):
+        """Corroboration is the point; a single good source carries a claim."""
+        critic = Critic()
+        evidence = [
+            make_evidence("ev-1", reliability=SourceReliability.LOW),
+            make_evidence("ev-2", reliability=SourceReliability.HIGH),
+        ]
+
+        report = await critic.review(
+            [make_inference(evidence_ids=["ev-1", "ev-2"], confidence=0.9)], evidence
+        )
+
+        assert not report.of_defect(Defect.OVERCONFIDENT)
+
+
+@ASYNC
+class TestCircularReasoning:
+    async def test_reasoning_that_restates_the_claim_is_flagged(self):
+        critic = Critic()
+        inference = make_inference(
+            claim="The subject works at Example Corporation",
+            reasoning="because the subject works at Example Corporation",
+        )
+
+        report = await critic.review([inference], [make_evidence("ev-1")])
+
+        assert report.of_defect(Defect.CIRCULAR)
+
+    async def test_reasoning_that_supports_the_claim_passes(self):
+        critic = Critic()
+        inference = make_inference(
+            claim="The subject works at Example Corporation",
+            reasoning="two independent profiles name that employer",
+        )
+
+        report = await critic.review([inference], [make_evidence("ev-1")])
+
+        assert not report.of_defect(Defect.CIRCULAR)
+
+    async def test_a_shared_noun_is_not_circularity(self):
+        """A summary mentioning the same subject is not restating the claim."""
+        critic = Critic()
+        inference = make_inference(
+            claim="The subject maintains a public GitHub profile",
+            reasoning="the personal website links to it directly",
+        )
+
+        report = await critic.review([inference], [make_evidence("ev-1")])
+
+        assert not report.of_defect(Defect.CIRCULAR)
+
+    async def test_empty_reasoning_is_not_flagged_as_circular(self):
+        """Absent reasoning is a different problem from circular reasoning."""
+        critic = Critic()
+
+        report = await critic.review(
+            [make_inference(reasoning="")], [make_evidence("ev-1")]
+        )
+
+        assert not report.of_defect(Defect.CIRCULAR)
+
+    async def test_a_short_claim_can_still_be_circular(self):
+        """Regression: an absolute floor made short claims unflaggable.
+
+        "Works at ACME" reasoned as "because works at ACME" has two content
+        words and is as circular as reasoning gets — requiring three shared
+        words meant it could never be caught.
+        """
+        critic = Critic()
+        inference = make_inference(
+            claim="Works at ACME", reasoning="because works at ACME"
+        )
+
+        report = await critic.review([inference], [make_evidence("ev-1")])
+
+        assert report.of_defect(Defect.CIRCULAR)
+
+    async def test_a_one_word_reasoning_is_not_judged(self):
+        """Below two content words there is no argument to call circular."""
+        critic = Critic()
+        inference = make_inference(claim="Works at ACME", reasoning="obviously")
+
+        report = await critic.review([inference], [make_evidence("ev-1")])
+
+        assert not report.of_defect(Defect.CIRCULAR)
+
+
+@ASYNC
+class TestThinIdentityAssertions:
+    async def test_an_identity_claim_from_one_source_is_flagged(self):
+        """§20: a wrong merge is the critical failure."""
+        critic = Critic()
+
+        report = await critic.review(
+            [make_inference("These two accounts are the same person")],
+            [make_evidence("ev-1")],
+        )
+
+        assert report.of_defect(Defect.THIN_IDENTITY)
+
+    async def test_an_identity_claim_from_two_sources_passes(self):
+        critic = Critic()
+        evidence = [
+            make_evidence("ev-1", source_url="https://a.test/x"),
+            make_evidence("ev-2", source_url="https://b.test/y"),
+        ]
+
+        report = await critic.review(
+            [
+                make_inference(
+                    "These two accounts are the same person",
+                    evidence_ids=["ev-1", "ev-2"],
+                )
+            ],
+            evidence,
+        )
+
+        assert not report.of_defect(Defect.THIN_IDENTITY)
+
+    async def test_two_records_from_one_source_do_not_corroborate(self):
+        """Two observations from one page are one source, not two."""
+        critic = Critic()
+        evidence = [
+            make_evidence("ev-1", source_url="https://a.test/x"),
+            make_evidence("ev-2", source_url="https://a.test/x"),
+        ]
+
+        report = await critic.review(
+            [
+                make_inference(
+                    "These two accounts are the same person",
+                    evidence_ids=["ev-1", "ev-2"],
+                )
+            ],
+            evidence,
+        )
+
+        assert report.of_defect(Defect.THIN_IDENTITY)
+
+    async def test_a_non_identity_claim_is_not_held_to_that_bar(self):
+        critic = Critic()
+
+        report = await critic.review(
+            [make_inference("The subject uses Python")], [make_evidence("ev-1")]
+        )
+
+        assert not report.of_defect(Defect.THIN_IDENTITY)
+
+
+@ASYNC
+class TestTheRulesRunWithoutAModel:
+    """The half that matters most: no API key is the ordinary state."""
+
+    async def test_defects_are_found_with_no_provider(self):
+        critic = Critic(ai=None)
+
+        report = await critic.review(
+            [make_inference(evidence_ids=["ev-ghost"])], [make_evidence("ev-1")]
+        )
+
+        assert report.critiques
+        assert report.deterministic
+
+    async def test_a_deterministic_finding_says_it_came_from_a_rule(self):
+        critic = Critic(ai=None)
+
+        report = await critic.review(
+            [make_inference(evidence_ids=["ev-ghost"])], [make_evidence("ev-1")]
+        )
+
+        assert report.critiques[0].from_model is False
+
+    async def test_the_absence_of_a_model_is_stated(self):
+        """A clean rule pass is a weaker statement than a clean full pass."""
+        critic = Critic(ai=None)
+
+        report = await critic.review([make_inference()], [make_evidence("ev-1")])
+
+        assert "not read by a model" in report.describe()
+
+
+# ---------------------------------------------------------------------------
+# The model pass
+# ---------------------------------------------------------------------------
+
+
+@ASYNC
+class TestTheModelPass:
+    async def test_an_unsupported_claim_is_flagged(self):
+        claim = "The subject graduated in 2019"
+        critic = critic_with(
+            [
+                AIFinding(
+                    finding=f"{claim} — the evidence names no year",
+                    evidence_ids=("ev-1",),
+                    confidence=0.8,
+                )
+            ]
+        )
+
+        report = await critic.review(
+            [make_inference(claim)], [make_evidence("ev-1")]
+        )
+
+        assert report.of_defect(Defect.UNSUPPORTED)
+        assert report.critiques[0].from_model is True
+
+    async def test_a_critique_naming_no_claim_is_dropped(self):
+        """Attaching a defect to the wrong claim is worse than dropping it."""
+        critic = critic_with(
+            [
+                AIFinding(
+                    finding="something is wrong somewhere",
+                    evidence_ids=("ev-1",),
+                    confidence=0.8,
+                )
+            ]
+        )
+
+        report = await critic.review(
+            [make_inference()], [make_evidence("ev-1")]
+        )
+
+        assert report.of_defect(Defect.UNSUPPORTED) == []
+
+    async def test_claims_already_rejected_are_not_re_read(self):
+        """Spending a call to confirm a known phantom citation is waste."""
+        provider = MockAIProvider(default_findings=[])
+        registry = AIProviderRegistry()
+        registry.register(provider)
+        critic = Critic(ai=AIService(registry=registry))
+
+        await critic.review(
+            [make_inference(evidence_ids=["ev-ghost"])], [make_evidence("ev-1")]
+        )
+
+        assert provider.calls == []
+
+    async def test_finding_nothing_is_the_expected_answer(self):
+        critic = critic_with([])
+
+        report = await critic.review([make_inference()], [make_evidence("ev-1")])
+
+        assert report.is_clean
+        assert report.passed == 1
+
+    async def test_the_claims_are_listed_so_a_finding_can_name_one(self):
+        """A critique is only actionable if it can be tied back to a claim."""
+        provider = MockAIProvider(default_findings=[])
+        registry = AIProviderRegistry()
+        registry.register(provider)
+        critic = Critic(ai=AIService(registry=registry))
+
+        await critic.review(
+            [make_inference("A distinctive claim about the subject")],
+            [make_evidence("ev-1")],
+        )
+
+        instructions = provider.last_request.instructions  # type: ignore[union-attr]
+        assert "A distinctive claim about the subject" in instructions
+
+    async def test_the_instructions_forbid_adding_claims(self):
+        provider = MockAIProvider(default_findings=[])
+        registry = AIProviderRegistry()
+        registry.register(provider)
+        critic = Critic(ai=AIService(registry=registry))
+
+        await critic.review([make_inference()], [make_evidence("ev-1")])
+
+        instructions = provider.last_request.instructions  # type: ignore[union-attr]
+        assert "not making claims of your own" in instructions
+        assert "do not add findings of your own" in instructions
+
+    async def test_the_task_is_labelled_for_cost_attribution(self):
+        provider = MockAIProvider(default_findings=[])
+        registry = AIProviderRegistry()
+        registry.register(provider)
+        critic = Critic(ai=AIService(registry=registry))
+
+        await critic.review([make_inference()], [make_evidence("ev-1")])
+
+        assert provider.last_request is not None
+        assert provider.last_request.task == "critic"
+
+
+# ---------------------------------------------------------------------------
+# The critic changes nothing
+# ---------------------------------------------------------------------------
+
+
+@ASYNC
+class TestNothingIsRemoved:
+    async def test_a_flagged_inference_still_exists(self):
+        """A report that looks clean because its problems were deleted is worse."""
+        critic = Critic()
+        inferences = [make_inference(evidence_ids=["ev-ghost"])]
+
+        await critic.review(inferences, [make_evidence("ev-1")])
+
+        assert len(inferences) == 1
+
+    async def test_the_inference_is_not_modified(self):
+        critic = Critic()
+        inference = make_inference(confidence=0.95)
+        weak = make_evidence("ev-1", reliability=SourceReliability.LOW)
+
+        await critic.review([inference], [weak])
+
+        assert inference.confidence.score == 0.95
+
+    async def test_a_critique_names_the_inference_it_is_about(self):
+        critic = Critic()
+
+        report = await critic.review(
+            [make_inference(inference_id="inf-42", evidence_ids=["ev-ghost"])],
+            [make_evidence("ev-1")],
+        )
+
+        assert report.critiques[0].inference_id == "inf-42"
+
+
+# ---------------------------------------------------------------------------
+# Bounds
+# ---------------------------------------------------------------------------
+
+
+@ASYNC
+class TestBounds:
+    async def test_nothing_to_review_is_not_a_failure(self):
+        critic = Critic()
+
+        report = await critic.review([], [])
+
+        assert report.is_clean
+        assert "no claims to review" in report.describe()
+
+    async def test_the_model_pass_is_capped(self):
+        provider = MockAIProvider(default_findings=[])
+        registry = AIProviderRegistry()
+        registry.register(provider)
+        critic = Critic(ai=AIService(registry=registry))
+
+        inferences = [
+            make_inference(inference_id=f"inf-{i}") for i in range(MAX_REVIEWED + 5)
+        ]
+        report = await critic.review(inferences, [make_evidence("ev-1")])
+
+        assert report.not_reviewed == 5
+
+    async def test_a_provider_failure_leaves_the_rule_findings(self):
+        """The cheap pass already ran; a model failure does not undo it."""
+        from osint_profiler.core.providers.ai.base import AIResponseError
+
+        critic = critic_with(failure=AIResponseError("upstream 500"))
+
+        report = await critic.review(
+            [
+                make_inference(inference_id="bad", evidence_ids=["ev-ghost"]),
+                make_inference(inference_id="ok"),
+            ],
+            [make_evidence("ev-1")],
+        )
+
+        assert report.of_defect(Defect.PHANTOM_CITATION)
+        assert "upstream 500" in report.model_unavailable
+
+    async def test_passed_counts_claims_with_no_defect(self):
+        critic = Critic()
+
+        report = await critic.review(
+            [
+                make_inference(inference_id="good-1"),
+                make_inference(inference_id="good-2"),
+                make_inference(inference_id="bad", evidence_ids=["ev-ghost"]),
+            ],
+            [make_evidence("ev-1")],
+        )
+
+        assert report.passed == 2
+
+
+class TestReportShape:
+    def test_an_empty_report_is_clean(self):
+        assert CriticReport().is_clean
+
+    def test_deterministic_findings_are_separable(self):
+        from osint_profiler.core.analysts.critic import Critique
+
+        report = CriticReport(
+            critiques=[
+                Critique("i1", "c", Defect.CIRCULAR, "d", from_model=False),
+                Critique("i2", "c", Defect.UNSUPPORTED, "d", from_model=True),
+            ]
+        )
+
+        assert len(report.deterministic) == 1

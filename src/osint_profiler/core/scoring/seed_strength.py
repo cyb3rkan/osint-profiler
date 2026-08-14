@@ -1,0 +1,203 @@
+"""Seed strength scoring and the intelligence gate.
+
+This is the gate that decides whether an investigation may proceed past
+identity resolution. It exists because the alternative — starting a broad
+automated search from a common name — profiles the wrong people.
+
+The scoring rule that matters: strength comes from *distinctiveness*, not from
+the number of seeds supplied. Ten weak seeds do not add up to an identity.
+Every score carries the reasons behind it, because an operator has to be able
+to argue with the gate's decision.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import StrEnum
+
+from osint_profiler.core.models import Seed, SeedType
+from osint_profiler.core.scoring import distinctiveness
+
+#: Below this, the seed set cannot single out a person.
+INSUFFICIENT_THRESHOLD = 0.35
+
+#: At or above this, the seed set is specific enough to open intelligence mode.
+STRONG_THRESHOLD = 0.75
+
+#: Ceiling applied when the seed set is structurally unable to confirm an
+#: identity — a lone seed, or context with nothing to anchor it to. Held just
+#: under the default gate so such a set cannot pass on distinctiveness alone.
+#: It is a property of the evidence, not of the threshold, so it stays fixed
+#: even when the gate is retuned.
+UNCONFIRMABLE_CEILING = 0.70
+
+#: Seed types that, on their own, can anchor an identity. A seed set built
+#: only from context (city, school, employer) describes a group, not a person.
+ANCHOR_TYPES: frozenset[SeedType] = frozenset(
+    {
+        SeedType.USERNAME,
+        SeedType.EMAIL,
+        SeedType.DOMAIN,
+        SeedType.WEBSITE,
+        SeedType.PUBLIC_SOCIAL_PROFILE,
+        SeedType.PUBLIC_DOCUMENT,
+        SeedType.KNOWN_ALIAS,
+    }
+)
+
+#: Seeds worth suggesting when the set is too weak, in the order we ask for them.
+SUGGESTED_TYPES: tuple[SeedType, ...] = (
+    SeedType.USERNAME,
+    SeedType.PUBLIC_SOCIAL_PROFILE,
+    SeedType.EMAIL,
+    SeedType.DOMAIN,
+    SeedType.FULL_NAME,
+    SeedType.CITY,
+)
+
+
+class SeedStrengthLevel(StrEnum):
+    """How well the seed set pins down a single person."""
+
+    INSUFFICIENT_SEED = "insufficient_seed"
+    MODERATE = "moderate"
+    STRONG = "strong"
+
+
+@dataclass(frozen=True, slots=True)
+class SeedContribution:
+    """What one seed contributed, and why."""
+
+    seed_id: str
+    seed_type: SeedType
+    value: str
+    distinctiveness: float
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class SeedStrengthResult:
+    """Outcome of evaluating a seed set.
+
+    `reasons` and `contributions` exist so the verdict can be explained rather
+    than merely asserted.
+    """
+
+    strength: SeedStrengthLevel
+    score: float
+    identity_confidence: float
+    missing_useful_seeds: list[str]
+    reasons: list[str] = field(default_factory=list)
+    contributions: list[SeedContribution] = field(default_factory=list)
+
+    @property
+    def opens_intelligence_mode(self) -> bool:
+        """Whether this seed set may proceed to automated discovery."""
+        return self.strength is SeedStrengthLevel.STRONG
+
+
+class SeedStrengthScorer:
+    """Explainable scorer for seed quality.
+
+    Weights are kept as named constants and the reasoning is returned with the
+    result, so the thresholds can be tuned against real cases later without
+    the scorer becoming a black box.
+    """
+
+    def __init__(
+        self,
+        *,
+        insufficient_threshold: float = INSUFFICIENT_THRESHOLD,
+        strong_threshold: float = STRONG_THRESHOLD,
+    ) -> None:
+        self.insufficient_threshold = insufficient_threshold
+        self.strong_threshold = strong_threshold
+
+    def score(self, seeds: list[Seed]) -> SeedStrengthResult:
+        """Evaluate a seed set and decide whether it opens intelligence mode."""
+        if not seeds:
+            return SeedStrengthResult(
+                strength=SeedStrengthLevel.INSUFFICIENT_SEED,
+                score=0.0,
+                identity_confidence=0.0,
+                missing_useful_seeds=[t.value for t in SUGGESTED_TYPES[:4]],
+                reasons=["No seeds supplied."],
+            )
+
+        contributions: list[SeedContribution] = []
+        for seed in seeds:
+            assessed = distinctiveness.assess(seed.seed_type, seed.value)
+            contributions.append(
+                SeedContribution(
+                    seed_id=seed.id,
+                    seed_type=seed.seed_type,
+                    value=seed.value,
+                    distinctiveness=assessed.value,
+                    reason=assessed.reason,
+                )
+            )
+
+        combined = distinctiveness.combine([c.distinctiveness for c in contributions])
+        bonus = distinctiveness.corroboration_bonus(len(contributions))
+        raw_score = min(1.0, combined + bonus)
+
+        present_types = {seed.seed_type for seed in seeds}
+        has_anchor = bool(present_types & ANCHOR_TYPES)
+
+        reasons: list[str] = []
+        strongest = max(contributions, key=lambda c: c.distinctiveness)
+        reasons.append(f"Strongest signal: {strongest.reason}.")
+
+        if bonus > 0:
+            reasons.append(
+                f"{len(contributions)} independent seeds corroborate each other."
+            )
+
+        score = raw_score
+
+        if len(contributions) == 1:
+            # One seed is a lead, not a confirmed identity. However specific a
+            # single handle looks, nothing corroborates that it belongs to the
+            # person named in the engagement — so it cannot open the gate.
+            score = min(score, UNCONFIRMABLE_CEILING)
+            reasons.append(
+                "Only one seed supplied; nothing corroborates that it belongs "
+                "to the intended person."
+            )
+
+        if not has_anchor:
+            # Context without an anchor describes a group. Cap the score below
+            # the gate so no amount of city/school/employer detail can open
+            # intelligence mode by itself.
+            score = min(score, UNCONFIRMABLE_CEILING)
+            reasons.append(
+                "No anchoring seed (username, email, domain or profile URL); "
+                "the seed set describes a group rather than a person."
+            )
+
+        strength = self._classify(score)
+
+        if strength is SeedStrengthLevel.INSUFFICIENT_SEED:
+            reasons.append(
+                "Seed set is too generic to single out one person; "
+                "add a more specific identifier."
+            )
+
+        return SeedStrengthResult(
+            strength=strength,
+            score=round(score, 2),
+            identity_confidence=round(score, 2),
+            missing_useful_seeds=[
+                t.value for t in SUGGESTED_TYPES if t not in present_types
+            ],
+            reasons=reasons,
+            contributions=contributions,
+        )
+
+    def _classify(self, score: float) -> SeedStrengthLevel:
+        """Map a score onto a gate decision."""
+        if score >= self.strong_threshold:
+            return SeedStrengthLevel.STRONG
+        if score >= self.insufficient_threshold:
+            return SeedStrengthLevel.MODERATE
+        return SeedStrengthLevel.INSUFFICIENT_SEED

@@ -1,0 +1,230 @@
+"""Seed strength scoring tests.
+
+The rule under test throughout: strength comes from distinctiveness, not from
+how many seeds were supplied.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from osint_profiler.core.models import Seed, SeedType
+from osint_profiler.core.scoring.seed_strength import (
+    SeedStrengthLevel,
+    SeedStrengthScorer,
+)
+
+
+def sd(seed_type: SeedType, value: str, seed_id: str = "s") -> Seed:
+    return Seed(id=seed_id, seed_type=seed_type, value=value)
+
+
+@pytest.fixture
+def scorer() -> SeedStrengthScorer:
+    return SeedStrengthScorer()
+
+
+class TestPromptExamples:
+    """The two worked examples from the project specification."""
+
+    def test_name_alone_is_insufficient(self, scorer: SeedStrengthScorer) -> None:
+        result = scorer.score([sd(SeedType.FULL_NAME, "Erkan Şahin")])
+
+        assert result.strength is SeedStrengthLevel.INSUFFICIENT_SEED
+        assert not result.opens_intelligence_mode
+
+    def test_name_city_username_profile_is_strong(self, scorer: SeedStrengthScorer) -> None:
+        result = scorer.score(
+            [
+                sd(SeedType.FULL_NAME, "Erkan Şahin", "1"),
+                sd(SeedType.CITY, "Elazığ", "2"),
+                sd(SeedType.USERNAME, "erkansahin", "3"),
+                sd(SeedType.PUBLIC_SOCIAL_PROFILE, "https://github.com/erkansahin", "4"),
+            ]
+        )
+
+        assert result.strength is SeedStrengthLevel.STRONG
+        assert result.opens_intelligence_mode
+
+
+class TestDistinctivenessDominatesCount:
+    def test_common_name_scores_below_rare_name(self, scorer: SeedStrengthScorer) -> None:
+        common = scorer.score([sd(SeedType.FULL_NAME, "Mehmet Yılmaz")])
+        rare = scorer.score([sd(SeedType.FULL_NAME, "Bartholomew Featherstonehaugh")])
+
+        assert common.score < rare.score
+
+    def test_short_handle_scores_below_distinctive_handle(
+        self, scorer: SeedStrengthScorer
+    ) -> None:
+        short = scorer.score([sd(SeedType.USERNAME, "ab")])
+        distinctive = scorer.score([sd(SeedType.USERNAME, "x7k2m9qvz4")])
+
+        assert short.score < distinctive.score
+
+    def test_many_weak_seeds_do_not_open_the_gate(self, scorer: SeedStrengthScorer) -> None:
+        """Five pieces of context still describe a group, not a person."""
+        result = scorer.score(
+            [
+                sd(SeedType.FULL_NAME, "Mehmet Yılmaz", "1"),
+                sd(SeedType.CITY, "İstanbul", "2"),
+                sd(SeedType.COUNTRY, "Türkiye", "3"),
+                sd(SeedType.SCHOOL, "Example University", "4"),
+                sd(SeedType.COMPANY, "Example Corp", "5"),
+            ]
+        )
+
+        assert not result.opens_intelligence_mode
+
+    def test_corporate_email_outscores_freemail(self, scorer: SeedStrengthScorer) -> None:
+        corporate = scorer.score([sd(SeedType.EMAIL, "erkan@examplecorp.com")])
+        freemail = scorer.score([sd(SeedType.EMAIL, "erkan1987@gmail.com")])
+
+        assert freemail.score < corporate.score
+
+
+class TestSingleSeedCannotConfirm:
+    """One seed is a lead; nothing corroborates that it is the right person."""
+
+    @pytest.mark.parametrize(
+        ("seed_type", "value"),
+        [
+            (SeedType.USERNAME, "x7k2m9qvz4"),
+            (SeedType.PUBLIC_SOCIAL_PROFILE, "https://github.com/erkansahin"),
+            (SeedType.DOMAIN, "erkansahin.dev"),
+            (SeedType.EMAIL, "erkan.sahin@examplecorp.com"),
+        ],
+    )
+    def test_single_strong_seed_stays_below_the_gate(
+        self, scorer: SeedStrengthScorer, seed_type: SeedType, value: str
+    ) -> None:
+        result = scorer.score([sd(seed_type, value)])
+
+        assert not result.opens_intelligence_mode
+        assert any("one seed" in reason for reason in result.reasons)
+
+    def test_adding_a_corroborating_seed_opens_the_gate(
+        self, scorer: SeedStrengthScorer
+    ) -> None:
+        alone = scorer.score([sd(SeedType.DOMAIN, "erkansahin.dev")])
+        corroborated = scorer.score(
+            [
+                sd(SeedType.DOMAIN, "erkansahin.dev", "1"),
+                sd(SeedType.PUBLIC_SOCIAL_PROFILE, "https://github.com/erkansahin", "2"),
+            ]
+        )
+
+        assert not alone.opens_intelligence_mode
+        assert corroborated.opens_intelligence_mode
+
+
+class TestAnchorRequirement:
+    """Context alone cannot identify a person, however much of it there is."""
+
+    def test_context_only_cannot_open_the_gate(self, scorer: SeedStrengthScorer) -> None:
+        result = scorer.score(
+            [
+                sd(SeedType.CITY, "Elazığ", "1"),
+                sd(SeedType.COUNTRY, "Türkiye", "2"),
+                sd(SeedType.SCHOOL, "Example University", "3"),
+                sd(SeedType.COMPANY, "Example Corp", "4"),
+            ]
+        )
+
+        assert not result.opens_intelligence_mode
+        assert any("anchoring seed" in reason for reason in result.reasons)
+
+    def test_anchor_plus_context_opens_the_gate(self, scorer: SeedStrengthScorer) -> None:
+        result = scorer.score(
+            [
+                sd(SeedType.USERNAME, "erkansahin", "1"),
+                sd(SeedType.CITY, "Elazığ", "2"),
+                sd(SeedType.SCHOOL, "Example University", "3"),
+            ]
+        )
+
+        assert result.opens_intelligence_mode
+
+
+class TestEmptyAndEdgeCases:
+    def test_no_seeds_is_insufficient(self, scorer: SeedStrengthScorer) -> None:
+        result = scorer.score([])
+
+        assert result.strength is SeedStrengthLevel.INSUFFICIENT_SEED
+        assert result.score == 0.0
+        assert result.missing_useful_seeds
+
+    def test_score_never_exceeds_one(self, scorer: SeedStrengthScorer) -> None:
+        result = scorer.score(
+            [sd(SeedType.DOMAIN, f"example{i}.com", str(i)) for i in range(20)]
+        )
+
+        assert result.score <= 1.0
+
+
+class TestExplainability:
+    """A gate decision that cannot be argued with is not usable."""
+
+    def test_every_seed_has_a_contribution_and_reason(
+        self, scorer: SeedStrengthScorer
+    ) -> None:
+        result = scorer.score(
+            [
+                sd(SeedType.FULL_NAME, "Mehmet Yılmaz", "1"),
+                sd(SeedType.CITY, "İstanbul", "2"),
+            ]
+        )
+
+        assert len(result.contributions) == 2
+        assert all(c.reason for c in result.contributions)
+
+    def test_verdict_carries_reasons(self, scorer: SeedStrengthScorer) -> None:
+        result = scorer.score([sd(SeedType.FULL_NAME, "Mehmet Yılmaz")])
+        assert result.reasons
+
+    def test_missing_seeds_are_suggested(self, scorer: SeedStrengthScorer) -> None:
+        result = scorer.score([sd(SeedType.FULL_NAME, "Mehmet Yılmaz")])
+
+        assert "username" in result.missing_useful_seeds
+
+    def test_supplied_types_are_not_suggested(self, scorer: SeedStrengthScorer) -> None:
+        result = scorer.score([sd(SeedType.USERNAME, "erkansahin")])
+
+        assert "username" not in result.missing_useful_seeds
+
+
+class TestThresholdInjection:
+    """Thresholds are tunable without rewriting the scorer."""
+
+    def test_lenient_threshold_opens_the_gate_earlier(self) -> None:
+        seeds = [
+            sd(SeedType.FULL_NAME, "Erkan Şahin", "1"),
+            sd(SeedType.CITY, "Elazığ", "2"),
+        ]
+
+        assert not SeedStrengthScorer().score(seeds).opens_intelligence_mode
+        lenient = SeedStrengthScorer(strong_threshold=0.3)
+        assert lenient.score(seeds).opens_intelligence_mode
+
+    def test_ceiling_is_independent_of_the_threshold(self) -> None:
+        """Retuning the gate must not distort the score itself.
+
+        The unconfirmable ceiling reflects a property of the evidence — one
+        seed corroborates nothing — so it stays put when thresholds move.
+        """
+        seeds = [sd(SeedType.USERNAME, "erkansahin")]
+
+        default = SeedStrengthScorer().score(seeds).score
+        retuned = SeedStrengthScorer(strong_threshold=0.1).score(seeds).score
+
+        assert default == retuned
+
+    def test_strict_threshold_closes_the_gate(self) -> None:
+        seeds = [
+            sd(SeedType.FULL_NAME, "Erkan Şahin", "1"),
+            sd(SeedType.USERNAME, "erkansahin", "2"),
+        ]
+
+        assert SeedStrengthScorer().score(seeds).opens_intelligence_mode
+        strict = SeedStrengthScorer(strong_threshold=0.95)
+        assert not strict.score(seeds).opens_intelligence_mode

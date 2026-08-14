@@ -1,0 +1,425 @@
+"""The critic: the pass that assumes the other analysts were wrong.
+
+§37 makes this mandatory, and the reason is structural rather than a lack of
+faith in any one analyst. Every layer before this one produces its own output
+and judges it by its own standard. Nothing has yet read an inference and asked
+the question a reviewer would: *does the cited evidence actually support this?*
+
+The critic is built around a split that matters more than the checks
+themselves.
+
+**Most defects are deterministic and need no model.** A claim citing evidence
+that does not exist, a claim whose text restates its own reasoning, a
+confidence far above what its sources justify, an identity assertion resting
+on a single weak signal — all of these are computable from the inference and
+its evidence. They are checked first, they cost nothing, and they run whether
+or not a provider is configured. A platform whose only quality control needs
+an API key has no quality control.
+
+**One defect genuinely needs a reader.** Whether a claim's text is actually
+supported by what the evidence says is a judgement about meaning, and no rule
+computes it. That is the only thing this asks a model, and it asks it about
+the claims that survived the cheap checks.
+
+Two rules bound what comes back.
+
+**A critic finding is never a deletion.** It marks an inference as
+unsupported; whether to act on that is the operator's. Silently dropping a
+claim would leave a report that looks clean because its problems were removed
+rather than because it had none.
+
+**The critic never adds a claim.** It has no verdict of its own about the
+subject — only about the reasoning. An assessment that introduced a new
+finding would be a fourth analyst wearing a reviewer's coat.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from enum import StrEnum
+
+from osint_profiler.core.models import Evidence, Inference, SourceReliability
+from osint_profiler.core.providers.ai.base import AIRequest
+from osint_profiler.core.providers.ai.service import AIService
+
+#: How many surviving claims are put to a model. The cheap checks run on
+#: everything; the expensive one runs on a bounded sample, and what it skipped
+#: is counted.
+MAX_REVIEWED = 25
+
+DEFAULT_OUTPUT_TOKENS = 1_200
+
+#: Confidence a claim may not exceed when every source behind it is weak.
+#:
+#: Set where a number stops being defensible rather than where it stops being
+#: modest. A low-reliability source can carry an ordinary claim at 0.7 — that
+#: is what "low reliability" means, not "worthless" — so flagging everything
+#: above the midpoint would bury the real cases in noise. 0.85 is the point at
+#: which a claim is asserting near-certainty, and near-certainty from sources
+#: the platform itself rates as weak is a number the evidence cannot carry.
+WEAK_SOURCE_CEILING = 0.85
+
+#: Reliability values that do not support a confident claim on their own.
+_WEAK = frozenset({SourceReliability.LOW, SourceReliability.NOT_A_SOURCE})
+
+#: Wording that asserts an identity link. These claims carry the failure §20
+#: names as critical, so they are held to a higher evidentiary bar than a
+#: claim about, say, a technology someone uses.
+_IDENTITY_ASSERTION = re.compile(
+    r"\b(same person|is the same|belongs to (?:the )?same|"
+    r"identity of|are one and the same|the subject is)\b",
+    re.IGNORECASE,
+)
+
+INSTRUCTIONS = """\
+You are reviewing claims another analyst made, not making claims of your own.
+
+For each claim below, decide one thing: does the evidence supplied actually \
+support it, or does the claim go beyond what the evidence says?
+
+Report a finding only for claims that are NOT supported. For each, state which \
+part of the claim the evidence does not carry. Cite the evidence you checked \
+against.
+
+Report nothing if every claim is supported. That is the expected answer for \
+careful analysis and is not a failure to find something.
+
+Do not restate supported claims, do not add findings of your own about the \
+subject, and do not soften a claim into an acceptable version — say plainly \
+that it is unsupported.
+"""
+
+
+class Defect(StrEnum):
+    """What is wrong with a claim's reasoning."""
+
+    #: Cites evidence that was never collected.
+    PHANTOM_CITATION = "phantom_citation"
+    #: Confidence beyond what the cited sources can carry.
+    OVERCONFIDENT = "overconfident"
+    #: The reasoning restates the claim instead of supporting it.
+    CIRCULAR = "circular"
+    #: Asserts two identities are one on a single weak signal.
+    THIN_IDENTITY = "thin_identity"
+    #: A model read the evidence and says it does not support the claim.
+    UNSUPPORTED = "unsupported"
+
+
+@dataclass(frozen=True, slots=True)
+class Critique:
+    """One defect found in one claim.
+
+    `verdict` names the defect and `detail` explains it in the terms a reviewer
+    would use. Neither removes the claim — that is the operator's call, and a
+    report that silently dropped its problems would read as a clean one.
+    """
+
+    inference_id: str
+    claim: str
+    defect: Defect
+    detail: str
+    #: Set when a model produced this rather than a rule. Deterministic
+    #: findings hold whether or not a provider was configured, and the two
+    #: kinds are worth telling apart.
+    from_model: bool = False
+
+    def describe(self) -> str:
+        return f"[{self.defect.value}] {self.claim[:60]}: {self.detail}"
+
+
+@dataclass(slots=True)
+class CriticReport:
+    """Everything the critic found, and everything it could not check."""
+
+    critiques: list[Critique] = field(default_factory=list)
+    #: Claims that passed every check applied to them.
+    passed: int = 0
+    #: Claims the model never saw, because of the ceiling or the budget.
+    not_reviewed: int = 0
+    #: Why the model pass did not run, when it did not. Empty when it did, or
+    #: when there was nothing for it to read.
+    model_unavailable: str = ""
+
+    tokens: int = 0
+    cost: float = 0.0
+
+    @property
+    def deterministic(self) -> list[Critique]:
+        """Findings that hold without a model configured."""
+        return [c for c in self.critiques if not c.from_model]
+
+    def of_defect(self, defect: Defect) -> list[Critique]:
+        return [c for c in self.critiques if c.defect is defect]
+
+    @property
+    def is_clean(self) -> bool:
+        return not self.critiques
+
+    def describe(self) -> str:
+        """One line an operator can read."""
+        if not self.critiques and not self.passed:
+            return "no claims to review"
+
+        line = f"{len(self.critiques)} defect(s) in {self.passed + len(self.critiques)} claim(s)"
+        if self.model_unavailable:
+            # Named because a clean deterministic pass is a weaker statement
+            # than a clean full one, and the difference must not be silent.
+            line += f"; support not read by a model ({self.model_unavailable})"
+        elif self.not_reviewed:
+            line += f", {self.not_reviewed} not read by a model"
+        return line
+
+
+@dataclass(slots=True)
+class Critic:
+    """Reviews what the other analysts concluded."""
+
+    ai: AIService | None = None
+    max_reviewed: int = MAX_REVIEWED
+    max_output_tokens: int = DEFAULT_OUTPUT_TOKENS
+
+    async def review(
+        self, inferences: list[Inference], evidence: list[Evidence]
+    ) -> CriticReport:
+        """Check every claim, cheaply first and with a model second."""
+        report = CriticReport()
+
+        if not inferences:
+            return report
+
+        by_id = {item.id: item for item in evidence}
+
+        # The cheap pass. Runs on everything and needs no provider — a
+        # platform whose only quality control requires an API key has none.
+        flagged: set[str] = set()
+        for inference in inferences:
+            for critique in _check(inference, by_id):
+                report.critiques.append(critique)
+                flagged.add(inference.id)
+
+        # The expensive pass, on claims the rules did not already reject.
+        # Re-reading a claim already known to cite phantom evidence would
+        # spend a call to confirm it.
+        survivors = [i for i in inferences if i.id not in flagged]
+        await self._read_support(survivors, by_id, report)
+
+        report.passed = len(inferences) - len({c.inference_id for c in report.critiques})
+        return report
+
+    async def _read_support(
+        self,
+        inferences: list[Inference],
+        by_id: dict[str, Evidence],
+        report: CriticReport,
+    ) -> None:
+        """Ask a model whether the evidence carries what the claims assert."""
+        if self.ai is None or not inferences:
+            if self.ai is None and inferences:
+                report.model_unavailable = "no AI provider is configured"
+            return
+
+        reviewed = inferences[: self.max_reviewed]
+        report.not_reviewed = len(inferences) - len(reviewed)
+
+        cited = _evidence_for(reviewed, by_id)
+        if not cited:
+            return
+
+        outcome = await self.ai.analyze(
+            AIRequest(
+                instructions=INSTRUCTIONS + _describe(reviewed),
+                evidence=tuple(cited),
+                task="critic",
+                max_output_tokens=self.max_output_tokens,
+            )
+        )
+
+        if not outcome.succeeded:
+            report.model_unavailable = outcome.describe()
+            report.not_reviewed += len(reviewed)
+            return
+
+        if outcome.result is not None:
+            report.tokens = outcome.result.usage.total
+            report.cost = outcome.result.cost
+
+        by_claim = {i.claim.strip().lower(): i for i in reviewed}
+
+        for finding in outcome.findings:
+            target = _match(finding.finding, by_claim)
+            if target is None:
+                # A critique naming no claim cannot be acted on, and guessing
+                # which claim it meant would attach a defect to the wrong one.
+                continue
+
+            report.critiques.append(
+                Critique(
+                    inference_id=target.id,
+                    claim=target.claim,
+                    defect=Defect.UNSUPPORTED,
+                    detail=finding.finding,
+                    from_model=True,
+                )
+            )
+
+
+def _check(inference: Inference, by_id: dict[str, Evidence]) -> list[Critique]:
+    """Every deterministic defect in one claim."""
+    found: list[Critique] = []
+
+    phantom = [e for e in inference.evidence_ids if e not in by_id]
+    if phantom:
+        found.append(
+            Critique(
+                inference_id=inference.id,
+                claim=inference.claim,
+                defect=Defect.PHANTOM_CITATION,
+                detail=(
+                    f"cites {len(phantom)} evidence id(s) that were never "
+                    f"collected: {', '.join(sorted(phantom)[:3])}"
+                ),
+            )
+        )
+        # Everything below reads the cited evidence, and this claim's
+        # citations are not trustworthy. Reporting an overconfidence defect
+        # computed from partial sources would compound one error with another.
+        return found
+
+    cited = [by_id[e] for e in inference.evidence_ids]
+
+    if _is_overconfident(inference, cited):
+        found.append(
+            Critique(
+                inference_id=inference.id,
+                claim=inference.claim,
+                defect=Defect.OVERCONFIDENT,
+                detail=(
+                    f"confidence {inference.confidence.score:.2f} rests entirely "
+                    f"on {len(cited)} weak source(s)"
+                ),
+            )
+        )
+
+    if _is_circular(inference):
+        found.append(
+            Critique(
+                inference_id=inference.id,
+                claim=inference.claim,
+                defect=Defect.CIRCULAR,
+                detail="the stated reasoning restates the claim rather than supporting it",
+            )
+        )
+
+    if _is_thin_identity(inference, cited):
+        found.append(
+            Critique(
+                inference_id=inference.id,
+                claim=inference.claim,
+                defect=Defect.THIN_IDENTITY,
+                detail=(
+                    "asserts an identity link from a single source; §20 treats "
+                    "a wrong merge as a critical failure"
+                ),
+            )
+        )
+
+    return found
+
+
+def _is_overconfident(inference: Inference, cited: list[Evidence]) -> bool:
+    """Whether the confidence exceeds what the cited sources can carry."""
+    if not cited or inference.confidence.score <= WEAK_SOURCE_CEILING:
+        return False
+    return all(item.source_reliability in _WEAK for item in cited)
+
+
+def _is_circular(inference: Inference) -> bool:
+    """Whether the reasoning restates the claim instead of supporting it.
+
+    Compared on content words rather than as substrings: "X works at Y"
+    reasoned as "because X works at Y" is circular, while a summary that
+    happens to share a noun with the claim is not.
+
+    The test is proportional, with no absolute floor. An earlier version
+    required three shared words, which made a short claim structurally
+    unflaggable — "Works at ACME" reasoned as "because works at ACME" has two
+    content words and is as circular as reasoning gets. What distinguishes
+    circularity is that the reasoning adds nothing, and that is a ratio.
+    """
+    reasoning = _words(inference.reasoning_summary)
+    claim = _words(inference.claim)
+
+    # Two content words is the shortest reasoning that can be judged; below
+    # that there is no argument to call circular.
+    if len(reasoning) < 2 or not claim:
+        return False
+
+    shared = reasoning & claim
+    return len(shared) >= len(reasoning) * 0.8
+
+
+def _is_thin_identity(inference: Inference, cited: list[Evidence]) -> bool:
+    """Whether an identity assertion rests on too little.
+
+    One source can observe two handles side by side; that is a lead. Asserting
+    they are one person needs corroboration, and this is the claim type where
+    being wrong does the most damage.
+    """
+    if not _IDENTITY_ASSERTION.search(inference.claim):
+        return False
+    return len({item.source_url or item.source_type for item in cited}) < 2
+
+
+def _evidence_for(
+    inferences: list[Inference], by_id: dict[str, Evidence]
+) -> list[Evidence]:
+    """The evidence the reviewed claims rest on, deduplicated in order."""
+    seen: set[str] = set()
+    items: list[Evidence] = []
+
+    for inference in inferences:
+        for evidence_id in inference.evidence_ids:
+            if evidence_id in seen:
+                continue
+            seen.add(evidence_id)
+            item = by_id.get(evidence_id)
+            if item is not None:
+                items.append(item)
+
+    return items
+
+
+def _describe(inferences: list[Inference]) -> str:
+    """List the claims under review, so a finding can name one."""
+    lines = ["\n\nClaims to review:"]
+    for inference in inferences:
+        lines.append(f'- "{inference.claim}" (cites {len(inference.evidence_ids)})')
+    return "\n".join(lines)
+
+
+def _match(text: str, by_claim: dict[str, Inference]) -> Inference | None:
+    """Find which reviewed claim a critique is about.
+
+    Exact-ish rather than fuzzy: attaching a defect to the wrong claim is
+    worse than dropping it, because the wrongly-marked claim is the one an
+    operator would then distrust.
+    """
+    lowered = text.strip().lower()
+
+    for claim, inference in by_claim.items():
+        if claim and claim in lowered:
+            return inference
+
+    return None
+
+
+def _words(text: str) -> set[str]:
+    """Content words, lowercased, with the connective ones dropped."""
+    stop = {
+        "the", "a", "an", "is", "are", "was", "were", "and", "or", "but",
+        "of", "to", "in", "on", "at", "for", "with", "by", "from", "that",
+        "this", "it", "as", "be", "been", "has", "have", "had", "their",
+        "they", "them", "which", "because", "so", "both",
+    }
+    return {w for w in re.findall(r"[a-z0-9]+", text.lower()) if w not in stop}
