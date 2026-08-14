@@ -111,6 +111,17 @@ The API is a thin adapter, not a second implementation — `GET
 /investigations/{id}/export` returns the same document `osint-profiler export`
 writes, from the same core code. A test asserts they are byte-identical.
 
+## Continuous Integration
+
+`.github/workflows/ci.yml` runs on every push and pull request:
+
+| Job | What it establishes |
+|-----|--------------------|
+| **test** | The suite on Linux and Windows, Python 3.12 and 3.13 — plus coverage against the 90% floor. The symlink-escape containment test skips on Windows for lack of privilege, so Linux is the only place it actually runs. |
+| **lint and types** | `ruff check` and `mypy` on `src`. |
+| **works without the optional extras** | A bare `pip install .` with no `ai` and no `api`. §5's BYOK promise and §1's console-first rule are both easy to break with a module-scope import, and neither breaks in a dev environment where every extra is installed. A full investigation is driven with no providers configured. |
+| **wheel installs and serves its frontend** | The built wheel is installed and queried. The frontend has no build step, so if packaging ever dropped it the only symptom would be `/` returning 404 on an installed copy. |
+
 ## Configuration
 
 ```bash
