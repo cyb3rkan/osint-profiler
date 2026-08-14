@@ -388,3 +388,73 @@ class TestTheOperatorCanFindTheirWay:
 
         assert result.exit_code != 0
         assert "Traceback" not in result.output
+
+
+class TestAnUnusableDatabaseIsExplained:
+    """Found at the §55 gate: every command that opened the store printed a
+    Python traceback when the file was not a database.
+
+    Two problems with that. It tells an operator nothing they can act on —
+    the actual cause is one line buried in twenty of stack — and it prints
+    absolute source paths onto a terminal that may be shared or logged.
+    """
+
+    @pytest.fixture
+    def corrupt(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        database = tmp_path / "corrupt.db"
+        database.write_bytes(b"this is not a sqlite file at all")
+        monkeypatch.setenv("OSINT_DATABASE_URL", f"sqlite:///{database}")
+        return database
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            ("investigation", "list"),
+            ("engagement", "list"),
+        ],
+    )
+    def test_the_command_exits_rather_than_crashing(
+        self, corrupt: Path, command: tuple[str, str]
+    ) -> None:
+        """Asserted on the escaping exception rather than on the absence of
+        the word "Traceback" in the output.
+
+        CliRunner captures an unhandled exception instead of rendering it, so
+        `.output` is empty in the broken case — and a test looking for
+        "Traceback" not being present passes against exactly the defect it was
+        written to catch.
+
+        A deliberate `typer.Exit` also arrives here, as `SystemExit`. That is
+        the outcome we want, so the distinction under test is a controlled
+        exit versus any other exception reaching the top.
+        """
+        result = runner.invoke(app, list(command))
+
+        assert isinstance(result.exception, SystemExit), result.exception
+        assert result.exit_code == 1
+        assert "Cannot open the database" in flat(result.output)
+
+    def test_the_message_names_the_file_and_what_to_do(
+        self, corrupt: Path
+    ) -> None:
+        """The path is the operator's own configuration, and it is the first
+        thing they need; the source tree's layout is not."""
+        result = runner.invoke(app, ["investigation", "list"])
+        output = flat(result.output)
+
+        assert "Cannot open the database" in output
+        assert "OSINT_DATABASE_URL" in output
+
+    def test_no_source_paths_are_printed(self, corrupt: Path) -> None:
+        """A rendered traceback names the installation's own directories,
+        which is not the operator's information to leak onto a terminal that
+        may be shared or logged."""
+        result = runner.invoke(app, ["investigation", "list"])
+
+        assert "Cannot open the database" in flat(result.output)
+        assert "osint_profiler\\cli" not in result.output
+        assert "osint_profiler/cli" not in result.output
+
+    def test_a_healthy_database_is_unaffected(self, workspace: Path) -> None:
+        """The guard must not swallow the ordinary case."""
+        assert "No investigations found" in flat(run("investigation", "list"))

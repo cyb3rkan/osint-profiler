@@ -28,9 +28,8 @@ from pathlib import Path
 from typing import Any
 
 import typer
-from rich.console import Console
 
-from osint_profiler.cli._context import open_store
+from osint_profiler.cli._context import make_console, open_store
 from osint_profiler.core.collectors.factory import build_registry
 from osint_profiler.core.reporting import (
     ExportOptions,
@@ -40,7 +39,7 @@ from osint_profiler.core.reporting import (
 )
 
 #: Notices go here so `export -i INV > file.json` yields clean JSON.
-errors = Console(stderr=True)
+errors = make_console(stderr=True)
 
 
 def export(

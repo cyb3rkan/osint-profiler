@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import pytest
+from rich.table import Table
 from typer.testing import CliRunner
 
 from osint_profiler import __version__
+from osint_profiler.cli._context import make_console
 from osint_profiler.cli.main import app
 
 runner = CliRunner()
@@ -118,3 +120,38 @@ class TestCLIStatus:
 
         assert result.exit_code == 0
         assert "no API key" in result.output
+
+
+class TestConsolesSurviveBeingPiped:
+    """Found at the §55 gate (§54's walkthrough, run through `| head`).
+
+    On Windows, Rich reports `legacy_windows=True` from the OS version alone
+    and renders through the Win32 console API — SetConsoleTextAttribute and
+    direct handle writes. Against a pipe those calls are meaningless, and they
+    raised `OSError: [Errno 22]` as a full traceback, printing the
+    installation's own source paths onto a terminal that may be shared.
+
+    What remains after the fix is Rich's documented broken-pipe exit, which is
+    not ours to change. What must not come back is the traceback.
+    """
+
+    def test_a_non_tty_console_avoids_the_legacy_renderer(self) -> None:
+        console = make_console()
+
+        # Under pytest, stdout is captured and is not a terminal.
+        assert console.legacy_windows is False
+
+    def test_the_stderr_console_is_built_the_same_way(self) -> None:
+        console = make_console(stderr=True)
+
+        assert console.legacy_windows is False
+        assert console.stderr is True
+
+    def test_a_table_renders_to_a_non_tty_without_raising(self) -> None:
+        """The operation that crashed: a table, wide enough to buffer."""
+        console = make_console()
+        table = Table("Field", "Value")
+        for index in range(60):
+            table.add_row(f"row{index}", "x" * 40)
+
+        console.print(table)  # must not raise

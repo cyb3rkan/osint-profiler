@@ -11,17 +11,16 @@ The commands read from the local store. Nothing here touches the network.
 from __future__ import annotations
 
 import typer
-from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from osint_profiler.cli._context import open_store
+from osint_profiler.cli._context import make_console, open_store
 from osint_profiler.core.graph.builder import build_graph
 from osint_profiler.core.graph.provenance import ProvenanceTracker
 from osint_profiler.core.graph.service import KnowledgeGraph
 from osint_profiler.core.models import Evidence
 
-console = Console()
+console = make_console()
 
 app = typer.Typer(
     help="Inspect the knowledge graph built for an investigation.",

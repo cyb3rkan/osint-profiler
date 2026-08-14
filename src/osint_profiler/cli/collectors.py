@@ -10,9 +10,9 @@ network.
 from __future__ import annotations
 
 import typer
-from rich.console import Console
 from rich.table import Table
 
+from osint_profiler.cli._context import make_console
 from osint_profiler.core.collectors.document.collector import (
     MAX_DOCUMENTS_BY_DEPTH,
     TEXT_EXCERPT_BY_DEPTH,
@@ -41,7 +41,7 @@ from osint_profiler.core.collectors.web.collector import (
 from osint_profiler.core.models import InvestigationDepth, SeedType
 from osint_profiler.core.seed.normalize import SeedValidationError, normalize_seed
 
-console = Console()
+console = make_console()
 
 app = typer.Typer(
     help="Inspect the collectors and the sources they would query.",

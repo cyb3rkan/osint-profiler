@@ -17,11 +17,10 @@ import asyncio
 from pathlib import Path
 
 import typer
-from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from osint_profiler.cli._context import open_store
+from osint_profiler.cli._context import make_console, open_store
 from osint_profiler.config import get_settings
 from osint_profiler.core.analysts.critic import Critic
 from osint_profiler.core.analysts.evidence import EvidenceAnalyst
@@ -60,7 +59,7 @@ from osint_profiler.core.providers.search.factory import build_search_service
 from osint_profiler.core.security.http_client import FetchResult, SecureHttpClient
 from osint_profiler.core.storage.sqlite import SQLiteStore
 
-console = Console()
+console = make_console()
 
 #: How each stop reason reads, and how loudly. The enum values are storage
 #: keys; an operator should not have to translate "reached_requested_phase".

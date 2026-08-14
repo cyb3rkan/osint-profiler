@@ -7,15 +7,14 @@ Validation and normalization live in `core.seed`.
 from __future__ import annotations
 
 import typer
-from rich.console import Console
 from rich.table import Table
 
-from osint_profiler.cli._context import open_store
+from osint_profiler.cli._context import make_console, open_store
 from osint_profiler.core.investigation.service import SEED_MUTABLE_STATES
 from osint_profiler.core.models import Investigation, SeedType
 from osint_profiler.core.seed.service import SeedError, SeedService
 
-console = Console()
+console = make_console()
 
 app = typer.Typer(
     name="seed",

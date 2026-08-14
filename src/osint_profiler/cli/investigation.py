@@ -7,17 +7,16 @@ Parsing and rendering only; the lifecycle rules live in
 from __future__ import annotations
 
 import typer
-from rich.console import Console
 from rich.table import Table
 
-from osint_profiler.cli._context import open_store
+from osint_profiler.cli._context import make_console, open_store
 from osint_profiler.core.investigation.service import (
     InvestigationError,
     InvestigationService,
 )
 from osint_profiler.core.models import Investigation, InvestigationDepth, InvestigationStatus
 
-console = Console()
+console = make_console()
 
 app = typer.Typer(
     name="investigation",

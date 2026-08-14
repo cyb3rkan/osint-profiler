@@ -21,15 +21,14 @@ asked. The interesting audit is almost always what the run threw away.
 from __future__ import annotations
 
 import typer
-from rich.console import Console
 from rich.panel import Panel
 from rich.tree import Tree as RichTree
 
-from osint_profiler.cli._context import open_store
+from osint_profiler.cli._context import make_console, open_store
 from osint_profiler.core.reporting import Branch, BranchKind, InvestigationTree
 from osint_profiler.core.reporting.build_tree import build_tree
 
-console = Console()
+console = make_console()
 
 #: How each stage of the chain reads. Colour carries the stage so a reader
 #: scanning a deep tree can see where they are without counting indents.

@@ -7,14 +7,13 @@ No engagement rules live here — they belong to `core.engagement.service`.
 from __future__ import annotations
 
 import typer
-from rich.console import Console
 from rich.table import Table
 
-from osint_profiler.cli._context import open_store
+from osint_profiler.cli._context import make_console, open_store
 from osint_profiler.core.engagement.service import EngagementError, EngagementService
 from osint_profiler.core.models import Engagement, EngagementType
 
-console = Console()
+console = make_console()
 
 app = typer.Typer(
     name="engagement",

@@ -12,9 +12,9 @@ Nothing here touches the network.
 from __future__ import annotations
 
 import typer
-from rich.console import Console
 from rich.table import Table
 
+from osint_profiler.cli._context import make_console
 from osint_profiler.core.entities.claims import (
     CONFLICT_WEIGHTS,
     MATCH_WEIGHTS,
@@ -27,7 +27,7 @@ from osint_profiler.core.entities.resolver import (
     SAME_THRESHOLD,
 )
 
-console = Console()
+console = make_console()
 
 app = typer.Typer(
     help="Inspect how identities are resolved.",

@@ -28,17 +28,16 @@ nest tend to grow until the screen is mostly border.
 from __future__ import annotations
 
 import typer
-from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from osint_profiler.cli._context import open_store
+from osint_profiler.cli._context import make_console, open_store
 from osint_profiler.core.collectors.factory import build_registry
 from osint_profiler.core.exposure.model import Level
 from osint_profiler.core.models import InvestigationStatus
 from osint_profiler.core.reporting import Dashboard, build_dashboard
 
-console = Console()
+console = make_console()
 
 #: How each lifecycle state reads. Terminal states that are not COMPLETED are
 #: coloured as such: an investigation that stopped at INSUFFICIENT_SEED has a

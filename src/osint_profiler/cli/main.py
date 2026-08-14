@@ -9,7 +9,6 @@ from __future__ import annotations
 import os
 
 import typer
-from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
@@ -35,6 +34,7 @@ from osint_profiler.cli import seed as seed_cli
 from osint_profiler.cli import timeline as timeline_cli
 from osint_profiler.cli import tree as tree_cli
 from osint_profiler.cli import visual as visual_cli
+from osint_profiler.cli._context import make_console
 from osint_profiler.config import PrivacyMode, get_settings
 from osint_profiler.core.providers.ai.factory import (
     available_provider_names as ai_provider_names,
@@ -48,7 +48,7 @@ from osint_profiler.core.providers.search.factory import available_provider_name
 # App & Console
 # ---------------------------------------------------------------------------
 
-console = Console()
+console = make_console()
 
 app = typer.Typer(
     name=__app_name__,

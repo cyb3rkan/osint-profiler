@@ -26,7 +26,7 @@ This is **not** a username checker. It is an evidence-based intelligence system 
 | **BYOK** | Bring Your Own Keys — you supply API keys for AI/search providers |
 | **Evidence-First** | AI is not a source. Every finding links to verifiable evidence |
 | **Console-First** | CLI before Web. All logic lives in the core engine |
-| **Self-Hosted** | `git clone && docker compose up` — runs on your machine |
+| **Self-Hosted** | Runs entirely on your machine, against a local SQLite file |
 
 ## Quick Start
 
@@ -48,6 +48,40 @@ pytest
 pytest --cov
 ```
 
+## A First Investigation
+
+Every command is a thin adapter over the core engine. Nothing here needs an
+API key — without one the platform collects less and says so, rather than
+failing.
+
+```bash
+# 1. Authorization comes first: an engagement records who you may look into.
+osint-profiler engagement create --name "Self assessment"
+
+# 2. An investigation lives inside that engagement.
+osint-profiler investigation create --engagement <ENGAGEMENT_ID> --title "Case"
+
+# 3. Seeds are what you start from. Strength matters more than count.
+osint-profiler seed add -i <INVESTIGATION_ID> -t full_name -v "Ada Lovelace"
+osint-profiler seed add -i <INVESTIGATION_ID> -t username -v "adalovelace99"
+
+# 4. Check whether those seeds are distinctive enough to search on.
+osint-profiler gate check -i <INVESTIGATION_ID>
+
+# 5. Run the pipeline.
+osint-profiler investigate -i <INVESTIGATION_ID>
+
+# 6. Read what it found — and what it could not support.
+osint-profiler report -i <INVESTIGATION_ID>
+osint-profiler gaps   -i <INVESTIGATION_ID>   # exits 2 when gaps are material
+
+# 7. See where data went, and remove it when you are done.
+osint-profiler privacy disclosures
+osint-profiler privacy delete -i <INVESTIGATION_ID> --purge
+```
+
+`osint-profiler --help` lists all 22 command groups.
+
 ## Configuration
 
 ```bash
@@ -55,11 +89,29 @@ cp .env.example .env
 # Edit .env with your API keys
 ```
 
+All keys are optional. `osint-profiler status` reports what is configured, and
+`osint-profiler privacy disclosures` reports which third parties your current
+configuration will expose the subject's data to.
+
 ## Status
 
-🚧 **Pre-alpha** — Active development. The console pipeline is complete through
-Phase 53 (test expansion); the web interface is gated behind the Phase 55
-console release review and has not been started.
+🚧 **Pre-alpha** — The console platform is complete and reviewed as of Phase 55.
+2729 tests pass; 93% branch coverage. The web interface (Phases 56+) has not
+been started, and by design could not be until the console passed this gate.
+
+Known limitations, stated because the platform's own rule is not to overstate:
+
+- Perceptual image hashing covers BMP and uncompressed TIFF only. Reaching
+  JPEG/PNG/WebP pixels would mean running a decoder over hostile input.
+- Deep mode is a single pass; adaptive re-expansion is not implemented.
+- `Engagement.retention_policy` is a declared field with no automatic
+  enforcement — deletion is manual, via `privacy delete`.
+- Common-name frequency data is illustrative, not a census. Seed distinctiveness
+  scoring is coarser than a real deployment would want.
+- On Windows, piping a command into a reader that closes early (`| head`) can
+  return a non-zero exit code from Rich's broken-pipe handling. The output and
+  any stored data are correct and complete; only the exit status is affected.
+  Redirecting to a file (`> out.txt`) is unaffected.
 
 ## License
 

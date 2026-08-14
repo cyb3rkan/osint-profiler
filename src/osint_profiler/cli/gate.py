@@ -7,18 +7,17 @@ automated discovery. Scoring lives in `core.scoring`.
 from __future__ import annotations
 
 import typer
-from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from osint_profiler.cli._context import open_store
+from osint_profiler.cli._context import make_console, open_store
 from osint_profiler.core.scoring.seed_strength import (
     SeedStrengthLevel,
     SeedStrengthResult,
     SeedStrengthScorer,
 )
 
-console = Console()
+console = make_console()
 
 app = typer.Typer(
     name="gate",

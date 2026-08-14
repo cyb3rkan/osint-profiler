@@ -13,11 +13,10 @@ the configuration disagree.
 from __future__ import annotations
 
 import typer
-from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from osint_profiler.cli._context import database_path, open_store
+from osint_profiler.cli._context import database_path, make_console, open_store
 from osint_profiler.config import get_settings
 from osint_profiler.core.privacy import (
     Destination,
@@ -35,7 +34,7 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 
-console = Console()
+console = make_console()
 
 _DESTINATION_LABEL: dict[Destination, str] = {
     Destination.LOCAL: "This machine",

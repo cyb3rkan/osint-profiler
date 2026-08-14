@@ -14,11 +14,10 @@ acting on a guess.
 from __future__ import annotations
 
 import typer
-from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from osint_profiler.cli._context import open_store
+from osint_profiler.cli._context import make_console, open_store
 from osint_profiler.core.contradiction.engine import ContradictionEngine
 from osint_profiler.core.contradiction.extract import claims_from_graph
 from osint_profiler.core.contradiction.model import (
@@ -29,7 +28,7 @@ from osint_profiler.core.contradiction.model import (
 )
 from osint_profiler.core.graph.builder import build_graph
 
-console = Console()
+console = make_console()
 
 _SEVERITY_STYLE = {
     Severity.HIGH: "red",

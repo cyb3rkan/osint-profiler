@@ -15,10 +15,10 @@ from __future__ import annotations
 from pathlib import Path
 
 import typer
-from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
+from osint_profiler.cli._context import make_console
 from osint_profiler.core.visual.clues import ClueStrength, extract_clues, is_stale
 from osint_profiler.core.visual.inspect import (
     MAX_IMAGE_BYTES,
@@ -28,7 +28,7 @@ from osint_profiler.core.visual.inspect import (
 )
 from osint_profiler.core.visual.ocr import NullOcrEngine
 
-console = Console()
+console = make_console()
 
 app = typer.Typer(
     help="Inspect images locally: structure, hashes and metadata.",

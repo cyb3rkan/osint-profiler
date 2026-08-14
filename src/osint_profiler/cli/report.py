@@ -24,11 +24,10 @@ reader the ability to scan.
 from __future__ import annotations
 
 import typer
-from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from osint_profiler.cli._context import open_store
+from osint_profiler.cli._context import make_console, open_store
 from osint_profiler.core.collectors.factory import build_registry
 from osint_profiler.core.exposure.model import Level
 from osint_profiler.core.graph.builder import build_graph
@@ -40,7 +39,7 @@ from osint_profiler.core.reporting import (
     build_report,
 )
 
-console = Console()
+console = make_console()
 
 #: Confidence bands. The thresholds match how the rest of the platform speaks
 #: about corroboration: below half, one source said something and nothing

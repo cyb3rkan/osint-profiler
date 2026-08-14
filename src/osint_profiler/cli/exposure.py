@@ -24,11 +24,10 @@ reading them a choice; the caveat travels with them either way.
 from __future__ import annotations
 
 import typer
-from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from osint_profiler.cli._context import open_store
+from osint_profiler.cli._context import make_console, open_store
 from osint_profiler.core.exposure import (
     ExposureReport,
     ImplicationReport,
@@ -38,7 +37,7 @@ from osint_profiler.core.exposure import (
 )
 from osint_profiler.core.graph.builder import build_graph
 
-console = Console()
+console = make_console()
 
 _LEVEL_STYLE: dict[Level, str] = {
     Level.NONE: "dim",

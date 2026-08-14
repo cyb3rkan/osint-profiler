@@ -13,11 +13,10 @@ returning a short list that looks like progress.
 from __future__ import annotations
 
 import typer
-from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from osint_profiler.cli._context import open_store
+from osint_profiler.cli._context import make_console, open_store
 from osint_profiler.config import get_settings
 from osint_profiler.core.budget.engine import BudgetEngine
 from osint_profiler.core.budget.profiles import limits_for
@@ -29,7 +28,7 @@ from osint_profiler.core.models import Investigation, SeedType
 from osint_profiler.core.planner.engine import InvestigationPlanner
 from osint_profiler.core.planner.model import ActionKind, Blocker, Plan, RankedAction
 
-console = Console()
+console = make_console()
 
 app = typer.Typer(
     help="Decide what an investigation should do next.",

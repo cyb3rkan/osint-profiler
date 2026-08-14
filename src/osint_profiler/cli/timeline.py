@@ -10,16 +10,15 @@ we looked are dimmed rather than presented as history.
 from __future__ import annotations
 
 import typer
-from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from osint_profiler.cli._context import open_store
+from osint_profiler.cli._context import make_console, open_store
 from osint_profiler.core.graph.builder import build_graph
 from osint_profiler.core.timeline.model import TimeBasis, Timeline
 from osint_profiler.core.timeline.service import TimelineBuilder
 
-console = Console()
+console = make_console()
 
 #: How each basis is presented. Collection time is dimmed on purpose: it is
 #: the one that looks like history and is not.
