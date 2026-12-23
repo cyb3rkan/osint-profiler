@@ -140,10 +140,39 @@ def _002_intelligence_tables(connection: sqlite3.Connection) -> None:
     )
 
 
+def _003_agent_sessions(connection: sqlite3.Connection) -> None:
+    """Agent runs and the leads they left, one row per investigation.
+
+    Deleted with the investigation by a trigger and not by a foreign key.
+    Saving an investigation replaces its row, and a cascade fires on that too:
+    every save would erase the leads an operator had yet to decide on. SQLite
+    runs a delete trigger for a real deletion, a cascaded one included, but not
+    for a replacement.
+    """
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS agent_sessions (
+            investigation_id TEXT PRIMARY KEY,
+            payload TEXT NOT NULL
+        )
+        """
+    )
+    connection.execute(
+        """
+        CREATE TRIGGER IF NOT EXISTS delete_agent_session
+        AFTER DELETE ON investigations
+        BEGIN
+            DELETE FROM agent_sessions WHERE investigation_id = OLD.id;
+        END
+        """
+    )
+
+
 #: Ordered migrations. Index + 1 is the resulting schema version.
 MIGRATIONS: tuple[Migration, ...] = (
     _001_initial_schema,
     _002_intelligence_tables,
+    _003_agent_sessions,
 )
 
 #: The schema version this build expects.

@@ -98,9 +98,9 @@ The frontend has **no build step and no dependencies** — three plain files
 bundler, no CDN, no web font: nothing is fetched from anyone else, so opening
 a case tells no third party that you did. The source is short enough to read.
 
-Running an investigation stays a console operation
-(`osint-profiler investigate`); the page reads what a run produced, and says
-so rather than offering a button that quietly does less.
+The page can run agent mode (below), show its trace and take your decisions on
+the leads it left. The full seven-phase pipeline stays a console operation
+(`osint-profiler investigate`), and the page says so.
 
 **The server has no authentication.** It binds to loopback by default, and
 anyone who can reach the port can read every investigation in the configured
@@ -110,6 +110,30 @@ reverse proxy, or use an SSH tunnel.
 The API is a thin adapter, not a second implementation — `GET
 /investigations/{id}/export` returns the same document `osint-profiler export`
 writes, from the same core code. A test asserts they are byte-identical.
+
+## Agent Mode
+
+A model chooses what to look at next, one round at a time, instead of the fixed
+pipeline running every phase:
+
+```bash
+osint-profiler investigate --agent -i <INVESTIGATION_ID> --provider mock
+```
+
+`--provider` is `anthropic`, `groq`, or `mock`, which calls no model and is for
+trying the flow. The first two are cloud services and are refused unless
+`OSINT_PRIVACY_MODE=cloud_assisted`. `--max-cost`, `--max-rounds` and `--depth`
+set the limits. Only public GitHub accounts can be read so far.
+
+The model may only read the subjects you supplied. Anyone else it comes across
+is recorded as a lead, the run pauses, and you decide:
+
+```bash
+osint-profiler investigate --agent --resume <INVESTIGATION_ID> --approve <LEAD_ID>
+```
+
+Approving a lead allows that one lookup. It does not make the lead a seed, count
+towards the gate, or say the account is the subject's.
 
 ## Docker
 

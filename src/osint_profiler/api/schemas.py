@@ -11,8 +11,10 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
+from osint_profiler.core.investigation.agent_record import LeadStatus, RoundRecord
+from osint_profiler.core.investigation.agent_session import AgentProvider
 from osint_profiler.core.models import (
     EngagementType,
     InvestigationDepth,
@@ -82,6 +84,78 @@ class GateOut(BaseModel):
     level: str
     explanation: str
     would_help: list[str] = Field(default_factory=list)
+
+
+class StartAgent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provider: AgentProvider
+    max_rounds: int = Field(default=8, ge=1, le=50)
+    #: Lowers the configured ceiling. A higher figure is refused.
+    max_cost: float | None = Field(default=None, gt=0)
+
+
+class ResumeAgent(BaseModel):
+    """Lead ids and nothing else: an approval cannot bring anything with it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    approve: list[str] = Field(default_factory=list, max_length=100)
+
+
+class AgentEvidenceOut(BaseModel):
+    """Evidence something cites. `value` is third-party text."""
+
+    id: str
+    value: str
+    source_url: str | None = None
+
+
+class AgentLeadOut(BaseModel):
+    id: str
+    kind: str
+    target: str
+    origin: str
+    status: LeadStatus
+    #: What approving it would allow. Empty when it cannot be approved.
+    grants: str
+    evidence: list[AgentEvidenceOut]
+
+
+class AgentFindingOut(BaseModel):
+    claim: str
+    confidence: float
+    reasoning: str
+    evidence: list[AgentEvidenceOut]
+
+
+class AgentRunOut(BaseModel):
+    started_at: datetime
+    provider: str
+    model: str
+    stop: str
+    error: str
+    ended_in: InvestigationStatus
+    summary: str
+    rounds: list[RoundRecord]
+    findings: list[AgentFindingOut]
+    rejected: list[str]
+    critic: str
+    critiques: list[str]
+    notes: list[str]
+    tokens: int
+    cost: float
+    max_cost: float
+
+
+class AgentSessionOut(BaseModel):
+    """Every agent run on an investigation, oldest first, and their leads."""
+
+    status: InvestigationStatus
+    provider: str
+    total_cost: float
+    leads: list[AgentLeadOut]
+    runs: list[AgentRunOut]
 
 
 class ErrorOut(BaseModel):

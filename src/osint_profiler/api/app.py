@@ -32,7 +32,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from osint_profiler import __version__
-from osint_profiler.api.routes import engagements, investigations, reports
+from osint_profiler.api.routes import agent, engagements, investigations, reports
 from osint_profiler.config import get_settings
 
 logger = logging.getLogger("osint_profiler.api")
@@ -76,6 +76,7 @@ def create_app() -> FastAPI:
 
     app.include_router(engagements.router)
     app.include_router(investigations.router)
+    app.include_router(agent.router)
     app.include_router(reports.router)
 
     _mount_frontend(app)

@@ -182,12 +182,39 @@ class TestThePageHoldsNoInvestigationLogic:
         assert "result.detail" in code
         assert "purge" in code
 
-    def test_the_page_says_running_is_a_console_operation(
+    def test_the_page_says_the_pipeline_is_a_console_operation(
         self, index_html: str
     ) -> None:
-        """Honest about what this interface does not do, rather than offering
-        a button that silently does less."""
+        """The page runs agent mode only. It says so, or its one button would
+        pass for the whole investigation."""
         assert "osint-profiler investigate" in index_html
+
+
+class TestAgentModeOnThePage:
+    """The page offers the operator's decisions and makes none of them."""
+
+    def test_the_controls_call_the_routes_that_exist(self, app_js: str) -> None:
+        code = _without_comments(app_js)
+
+        assert "/agent`" in code
+        assert "}/resume`" in code
+        assert "/reject`" in code
+
+    def test_a_resume_sends_approvals_and_nothing_else(self, app_js: str) -> None:
+        """Limits belong to the run being continued, not to an approval."""
+        code = _without_comments(app_js)
+
+        assert "JSON.stringify({ approve })" in code
+
+    def test_no_lead_is_approved_by_default(self, app_js: str) -> None:
+        assert "checked = true" not in _without_comments(app_js)
+
+    def test_every_element_the_script_uses_is_on_the_page(
+        self, app_js: str, index_html: str
+    ) -> None:
+        used = set(re.findall(r"""\$\("([a-z-]+)"\)""", _without_comments(app_js)))
+
+        assert {name for name in used if f'id="{name}"' not in index_html} == set()
 
 
 class TestFailuresAreNotShownAsEmptyResults:
