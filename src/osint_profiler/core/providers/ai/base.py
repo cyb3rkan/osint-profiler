@@ -174,6 +174,10 @@ class AIRequest:
     instructions: str
     #: What it may reason about. Untrusted, from collectors.
     evidence: tuple[Evidence, ...] = ()
+    #: Statements to be read against the evidence. A model or a source wrote
+    #: them, so they are data like the rest, with no id because nothing may
+    #: cite them (§16).
+    claims: tuple[str, ...] = ()
     #: Task label, for logging and cost attribution.
     task: str = "analysis"
     #: Upper bound on the response, so one call cannot consume a run's budget.
@@ -216,7 +220,7 @@ class AIRequest:
         Nothing here strips suspicious phrases. A filter is a guess about what
         an attacker will write; structure is not.
         """
-        if not self.evidence:
+        if not self.evidence and not self.claims:
             return f"{EVIDENCE_OPEN}\n(no evidence supplied)\n{EVIDENCE_CLOSE}"
 
         lines = [EVIDENCE_OPEN]
@@ -230,6 +234,7 @@ class AIRequest:
                 f"[source={source}] [reliability={item.source_reliability.value}] "
                 f"{value}"
             )
+        lines += [f"[claim] {fence_safe(claim, MAX_FINDING_LENGTH)}" for claim in self.claims]
         lines.append(EVIDENCE_CLOSE)
         return "\n".join(lines)
 
