@@ -26,9 +26,14 @@ from osint_profiler.core.providers.ai.base import (
     AIProvider,
     AIProviderUnavailableError,
     AIRequest,
+    AIResponseError,
     AIResult,
     TokenUsage,
     validate_findings,
+)
+from osint_profiler.core.providers.ai.conversation import (
+    ConverseRequest,
+    ConverseResponse,
 )
 
 
@@ -58,15 +63,15 @@ class MockAIProvider(AIProvider):
     usage: TokenUsage = field(
         default_factory=lambda: TokenUsage(prompt_tokens=100, completion_tokens=50)
     )
+    #: Turns `converse` replays, in order. Each states its own usage.
+    script: list[ConverseResponse] = field(default_factory=list)
+    #: Conversation requests seen so far, the counterpart of `calls`.
+    conversations: list[ConverseRequest] = field(default_factory=list)
 
     async def analyze(self, request: AIRequest) -> AIResult:
         """Return the canned response for `request`."""
         self.calls.append(request)
-
-        if not self.available:
-            raise AIProviderUnavailableError(f"{self.name} provider is not configured")
-        if self.failure is not None:
-            raise self.failure
+        self._raise_if_failing()
 
         raw = self.responses.get(request.task, self.default_findings)
         findings, rejected = validate_findings(
@@ -81,6 +86,28 @@ class MockAIProvider(AIProvider):
             cost=self.cost_per_call,
             rejected=tuple(rejected),
         )
+
+    async def converse(self, request: ConverseRequest) -> ConverseResponse:
+        """Return the next scripted turn.
+
+        Running past the script raises: improvising an ending would let a loop
+        that asks once too often pass its test.
+        """
+        self.conversations.append(request)
+        self._raise_if_failing()
+
+        position = len(self.conversations) - 1
+        if position >= len(self.script):
+            raise AIResponseError(
+                f"the {self.name} provider's script has no turn {position + 1}"
+            )
+        return self.script[position]
+
+    def _raise_if_failing(self) -> None:
+        if not self.available:
+            raise AIProviderUnavailableError(f"{self.name} provider is not configured")
+        if self.failure is not None:
+            raise self.failure
 
     def is_available(self) -> bool:
         return self.available

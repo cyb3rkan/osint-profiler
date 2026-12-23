@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -51,6 +52,15 @@ from osint_profiler.core.providers.ai.base import (
     TokenUsage,
     parse_findings,
     validate_findings,
+)
+from osint_profiler.core.providers.ai.conversation import (
+    AssistantTurn,
+    ConverseRequest,
+    ConverseResponse,
+    StopReason,
+    ToolCall,
+    Turn,
+    UserTurn,
 )
 
 #: Default model. A bare id with no date suffix — the current models are named
@@ -136,6 +146,17 @@ FINDINGS_SCHEMA: dict[str, Any] = {
     },
     "required": ["findings"],
     "additionalProperties": False,
+}
+
+#: Vendor stop reasons in neutral terms. Anything absent is `OTHER`, which the
+#: loop refuses to read as an answer.
+STOP_REASONS = {
+    "end_turn": StopReason.END_TURN,
+    "stop_sequence": StopReason.END_TURN,
+    "tool_use": StopReason.TOOL_USE,
+    "max_tokens": StopReason.MAX_TOKENS,
+    "model_context_window_exceeded": StopReason.MAX_TOKENS,
+    "refusal": StopReason.REFUSAL,
 }
 
 #: What the model is told about its role. Written by this platform and sent as
@@ -230,7 +251,55 @@ class AnthropicProvider(AIProvider):
             rejected=tuple(rejected),
         )
 
+    async def converse(self, request: ConverseRequest) -> ConverseResponse:
+        """Take one turn using the Messages API's tool-use protocol."""
+        client = self._client()
+
+        try:
+            response = await client.messages.create(**self._converse_payload(request))
+        except Exception as exc:
+            raise self._translate(exc) from exc
+
+        blocks = tuple(getattr(response, "content", None) or ())
+        stop = str(getattr(response, "stop_reason", None))
+        usage = self._usage(response)
+
+        return ConverseResponse(
+            text="".join(b.text for b in blocks if b.type == "text"),
+            tool_calls=tuple(_tool_call(b) for b in blocks if b.type == "tool_use"),
+            stop_reason=STOP_REASONS.get(stop, StopReason.OTHER),
+            usage=usage,
+            cost=self._cost(usage),
+            model=str(getattr(response, "model", self.model)),
+            stop_detail=stop,
+            raw=blocks,
+        )
+
     # -- request ----------------------------------------------------------
+
+    def _converse_payload(self, request: ConverseRequest) -> dict[str, Any]:
+        """Build the request body for one conversation turn.
+
+        `tool_choice` is left at its default. `analyze` forces its one tool
+        because the call *is* the answer; here a forced call would leave the
+        model no way to finish.
+        """
+        payload: dict[str, Any] = {
+            "model": self.model,
+            "max_tokens": request.max_output_tokens + THINKING_HEADROOM_TOKENS,
+            "system": request.system,
+            "messages": [_message(turn) for turn in request.turns],
+        }
+        if request.tools:
+            payload["tools"] = [
+                {
+                    "name": tool.name,
+                    "description": tool.description,
+                    "input_schema": dict(tool.input_schema),
+                }
+                for tool in request.tools
+            ]
+        return payload
 
     def _payload(self, request: AIRequest) -> dict[str, Any]:
         """Build the request body.
@@ -371,6 +440,12 @@ class AnthropicProvider(AIProvider):
         # through. The ledger corrects itself from actual usage afterwards.
         return tokens * self.input_price_per_mtok / 1_000_000
 
+    def estimated_converse_cost(self, request: ConverseRequest) -> float:
+        """What the turn costs if the model uses its whole output ceiling."""
+        read = request.estimated_tokens() - request.max_output_tokens
+        output = request.max_output_tokens + THINKING_HEADROOM_TOKENS
+        return self._cost(TokenUsage(read, output))
+
     # -- errors -----------------------------------------------------------
 
     @staticmethod
@@ -395,3 +470,44 @@ class AnthropicProvider(AIProvider):
             return AIResponseError(f"the Anthropic API could not be reached: {exc}")
 
         return AIResponseError(f"{name}: {exc}")
+
+
+def _message(turn: Turn) -> dict[str, Any]:
+    """Translate one turn to the wire. Tool results are always user content."""
+    if isinstance(turn, UserTurn):
+        return {"role": "user", "content": turn.text}
+
+    if isinstance(turn, AssistantTurn):
+        if turn.raw:
+            # Replayed exactly as received: thinking blocks are signed, and
+            # the API refuses a tool exchange whose blocks were altered.
+            return {"role": "assistant", "content": list(turn.raw)}
+        content: list[dict[str, Any]] = []
+        if turn.text:
+            content.append({"type": "text", "text": turn.text})
+        content.extend(
+            {"type": "tool_use", "id": c.id, "name": c.name, "input": dict(c.input)}
+            for c in turn.tool_calls
+        )
+        return {"role": "assistant", "content": content}
+
+    blocks: list[dict[str, Any]] = [
+        {
+            "type": "tool_result",
+            "tool_use_id": output.call_id,
+            "content": output.render(),
+            "is_error": output.is_error,
+        }
+        for output in turn.outputs
+    ]
+    if turn.observation is not None:
+        # Last: the API requires the results to come before any text.
+        blocks.append({"type": "text", "text": turn.observation.render()})
+    return {"role": "user", "content": blocks}
+
+
+def _tool_call(block: Any) -> ToolCall:
+    """Read a tool call, refusing input that is not an object."""
+    if not isinstance(block.input, Mapping):
+        raise AIResponseError(f"the model called {block.name!r} with malformed input")
+    return ToolCall(id=block.id, name=block.name, input=block.input)

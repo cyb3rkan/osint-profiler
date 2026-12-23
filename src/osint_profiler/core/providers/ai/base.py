@@ -38,8 +38,17 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
+from typing import TYPE_CHECKING
 
 from osint_profiler.core.models import Evidence
+from osint_profiler.core.providers.ai.fencing import fence_safe, flatten
+
+if TYPE_CHECKING:
+    # Annotations only: `conversation` builds on this module.
+    from osint_profiler.core.providers.ai.conversation import (
+        ConverseRequest,
+        ConverseResponse,
+    )
 
 #: Longest single evidence value passed to a model. Evidence is
 #: attacker-influenced text, and its size is bounded here rather than
@@ -194,6 +203,8 @@ class AIRequest:
         * **It is flattened.** Each value is collapsed to a single line, so a
           fetched page cannot contribute the blank lines and headings that make
           injected text read like a new instruction block.
+        * **It cannot close its own fence.** A marker inside a value is
+          replaced, so the only markers in the block are the platform's.
 
         Nothing here strips suspicious phrases. A filter is a guess about what
         an attacker will write; structure is not.
@@ -203,10 +214,10 @@ class AIRequest:
 
         lines = [EVIDENCE_OPEN]
         for item in self.evidence:
-            value = _flatten(
+            value = fence_safe(
                 item.normalized_value or item.raw_value, MAX_EVIDENCE_VALUE_LENGTH
             )
-            source = _flatten(item.source_url or item.source_type, 200)
+            source = fence_safe(item.source_url or item.source_type, 200)
             lines.append(
                 f"[id={item.id}] [type={item.data_type.value}] "
                 f"[source={source}] [reliability={item.source_reliability.value}] "
@@ -270,6 +281,24 @@ class AIProvider(ABC):
         AIResponseError when the model returned nothing usable.
         """
 
+    async def converse(self, request: ConverseRequest) -> ConverseResponse:
+        """Take one turn in a conversation, possibly asking for tools.
+
+        Optional: a provider that only answers single requests inherits this
+        refusal and stays valid. An implementation sends `request.system` as
+        instructions and nothing else as instructions, and passes tool results
+        through `ToolOutput.render` in a user turn.
+        """
+        del request
+        raise AIProviderUnavailableError(
+            f"the {self.name} provider does not support tool use"
+        )
+
+    def estimated_converse_cost(self, request: ConverseRequest) -> float:
+        """Estimated cost in USD of one `converse` call. Zero for a local model."""
+        del request
+        return 0.0
+
     def is_available(self) -> bool:
         """Whether this provider can currently run."""
         return True
@@ -314,7 +343,7 @@ def validate_findings(
     rejected: list[str] = []
 
     for item in raw:
-        text = _flatten(item.finding, MAX_FINDING_LENGTH)
+        text = flatten(item.finding, MAX_FINDING_LENGTH)
         if not text:
             rejected.append("a finding carried no text")
             continue
@@ -348,7 +377,7 @@ def validate_findings(
                 evidence_ids=tuple(dict.fromkeys(item.evidence_ids)),
                 confidence=item.confidence,
                 finding_type=item.finding_type,
-                reasoning_summary=_flatten(
+                reasoning_summary=flatten(
                     item.reasoning_summary, MAX_REASONING_LENGTH
                 ),
                 contradicts=tuple(
@@ -444,12 +473,3 @@ def _as_float(value: object) -> float:
         return float(value)  # type: ignore[arg-type]
     except (TypeError, ValueError):
         return -1.0
-
-
-def _flatten(value: str, limit: int) -> str:
-    """Return `value` as one bounded line.
-
-    Line structure is what makes injected text read like an instruction block,
-    so it is removed on the way in and on the way out.
-    """
-    return " ".join(str(value).split())[:limit]
