@@ -432,16 +432,22 @@ class AnthropicProvider(AIProvider):
             + usage.completion_tokens * self.output_price_per_mtok
         ) / 1_000_000
 
+    def estimated_tokens(self, request: AIRequest) -> int:
+        """Includes the headroom, which `max_tokens` really does allow."""
+        return super().estimated_tokens(request) + THINKING_HEADROOM_TOKENS
+
     def estimated_cost(self, request: AIRequest) -> float:
-        """Pre-flight cost estimate, for the budget's affordability check."""
-        tokens = self.estimated_tokens(request)
-        # Attributed to input: the estimate exists to decide whether a call may
-        # be made, and the cheaper rate is the one that lets marginal calls
-        # through. The ledger corrects itself from actual usage afterwards.
-        return tokens * self.input_price_per_mtok / 1_000_000
+        """What the call costs if the model uses its whole output ceiling.
+
+        A ceiling that assumes less is not one: the call it admits can be the
+        call that breaks it. The ledger still records actual usage afterwards,
+        so what was not spent is available to the next call.
+        """
+        output = request.max_output_tokens + THINKING_HEADROOM_TOKENS
+        return self._cost(TokenUsage(self.estimated_tokens(request) - output, output))
 
     def estimated_converse_cost(self, request: ConverseRequest) -> float:
-        """What the turn costs if the model uses its whole output ceiling."""
+        """The conversational counterpart of `estimated_cost`."""
         read = request.estimated_tokens() - request.max_output_tokens
         output = request.max_output_tokens + THINKING_HEADROOM_TOKENS
         return self._cost(TokenUsage(read, output))

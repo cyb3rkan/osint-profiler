@@ -19,6 +19,8 @@ from typing import Any
 
 import pytest
 
+from osint_profiler.core.budget.engine import BudgetEngine
+from osint_profiler.core.budget.model import BudgetLimits
 from osint_profiler.core.models import (
     Confidence,
     Evidence,
@@ -39,6 +41,7 @@ from osint_profiler.core.providers.ai.base import (
     AIResponseError,
     FindingType,
 )
+from osint_profiler.core.providers.ai.service import AIProviderRegistry, AIService
 
 #: Most tests here drive an async provider; the synchronous ones inspect a
 #: schema or a constructor and are marked class-by-class instead of
@@ -491,3 +494,43 @@ class TestConstruction:
         provider = AnthropicProvider(api_key="test-key")
 
         assert provider.estimated_cost(make_request()) > 0
+
+
+@ASYNC
+class TestTheEstimateIsTheWorstCase:
+    async def test_it_prices_the_whole_ceiling_that_is_sent_as_output(self):
+        provider, client = provider_with(findings_response([]))
+        provider.input_price_per_mtok, provider.output_price_per_mtok = 0.0, 25.0
+        asked = make_request(max_output_tokens=1_000)
+
+        await provider.analyze(asked)
+
+        ceiling = client.messages.calls[0]["max_tokens"]
+        assert provider.estimated_cost(asked) == pytest.approx(ceiling * 25 / 1_000_000)
+        assert provider.estimated_tokens(asked) >= ceiling
+
+    async def test_it_prices_what_is_read_as_input(self):
+        provider, _ = provider_with(None)
+        provider.input_price_per_mtok, provider.output_price_per_mtok = 5.0, 0.0
+        short = make_request()
+        long = make_request(instructions="x" * 4_000 + short.instructions)
+
+        extra = provider.estimated_cost(long) - provider.estimated_cost(short)
+
+        assert extra == pytest.approx(1_000 * 5 / 1_000_000)
+
+    async def test_a_call_that_could_pass_the_cap_is_never_sent(self):
+        """Five thousand output tokens at $25 are $0.125. The old estimate said
+        about a cent, and let it through."""
+        for cap, sent in ((0.10, 0), (0.20, 1)):
+            provider, client = provider_with(findings_response([]))
+            registry = AIProviderRegistry()
+            registry.register(provider)
+            service = AIService(
+                registry=registry, budget=BudgetEngine(BudgetLimits(max_cost=cap))
+            )
+
+            outcome = await service.analyze(make_request(max_output_tokens=1_000))
+
+            assert outcome.refused_by_budget is (sent == 0)
+            assert len(client.messages.calls) == sent
