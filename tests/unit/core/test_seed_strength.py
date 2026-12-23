@@ -119,6 +119,101 @@ class TestSingleSeedCannotConfirm:
         assert corroborated.opens_intelligence_mode
 
 
+class TestOneHandleIsOneSignal:
+    """A username and the URL of that same account are one fact written twice."""
+
+    def test_a_username_and_its_own_profile_do_not_open_the_gate(
+        self, scorer: SeedStrengthScorer
+    ) -> None:
+        url = "https://github.com/cyb3rkan"
+        result = scorer.score(
+            [
+                sd(SeedType.USERNAME, "cyb3rkan", "1"),
+                sd(SeedType.PUBLIC_SOCIAL_PROFILE, url, "2"),
+            ]
+        )
+
+        assert not result.opens_intelligence_mode
+        assert result.score == scorer.score([sd(SeedType.PUBLIC_SOCIAL_PROFILE, url)]).score
+        assert any("same handle" in reason for reason in result.reasons)
+        assert not any("independent" in reason for reason in result.reasons)
+        assert len(result.contributions) == 2, "both are still shown to the operator"
+
+    @pytest.mark.parametrize(
+        ("seed_type", "url"),
+        [
+            (SeedType.PUBLIC_SOCIAL_PROFILE, "https://www.github.com/Cyb3rKan/"),
+            (SeedType.PUBLIC_SOCIAL_PROFILE, "https://github.com/cyb3rkan?tab=repositories"),
+            (SeedType.PUBLIC_SOCIAL_PROFILE, "https://github.com/cyb3rkan/some-repo"),
+            (SeedType.PUBLIC_SOCIAL_PROFILE, "https://medium.com/@cyb3rkan"),
+            (SeedType.PUBLIC_SOCIAL_PROFILE, "https://tr.linkedin.com/in/cyb3rkan"),
+            (SeedType.PUBLIC_SOCIAL_PROFILE, "https://stackoverflow.com/users/12345/cyb3rkan"),
+            (SeedType.WEBSITE, "https://github.com/cyb3rkan"),
+        ],
+    )
+    def test_the_handle_is_found_however_the_url_is_written(
+        self, scorer: SeedStrengthScorer, seed_type: SeedType, url: str
+    ) -> None:
+        seeds = [sd(SeedType.USERNAME, "cyb3rkan", "1"), sd(seed_type, url, "2")]
+
+        assert not scorer.score(seeds).opens_intelligence_mode
+        assert not scorer.score(seeds[::-1]).opens_intelligence_mode
+
+    @pytest.mark.parametrize(
+        ("seed_type", "value"),
+        [
+            (SeedType.EMAIL, "erkan@example.org"),
+            (SeedType.DOMAIN, "erkan.example"),
+            (SeedType.FULL_NAME, "Erkan Şahin"),
+            (SeedType.CITY, "Elazığ"),
+        ],
+    )
+    def test_a_second_kind_of_signal_still_opens_it(
+        self, scorer: SeedStrengthScorer, seed_type: SeedType, value: str
+    ) -> None:
+        result = scorer.score(
+            [
+                sd(SeedType.USERNAME, "cyb3rkan", "1"),
+                sd(SeedType.PUBLIC_SOCIAL_PROFILE, "https://github.com/cyb3rkan", "2"),
+                sd(seed_type, value, "3"),
+            ]
+        )
+
+        assert result.opens_intelligence_mode
+        assert any("2 independent seeds" in reason for reason in result.reasons)
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://github.com/someone-else",
+            # Not a platform where the path names an account.
+            "https://erkan.example/cyb3rkan",
+        ],
+    )
+    def test_a_url_that_names_something_else_is_its_own_signal(
+        self, scorer: SeedStrengthScorer, url: str
+    ) -> None:
+        result = scorer.score(
+            [
+                sd(SeedType.USERNAME, "cyb3rkan", "1"),
+                sd(SeedType.PUBLIC_SOCIAL_PROFILE, url, "2"),
+            ]
+        )
+
+        assert any("2 independent seeds" in reason for reason in result.reasons)
+
+    def test_adding_the_username_never_lowers_the_score(
+        self, scorer: SeedStrengthScorer
+    ) -> None:
+        profiles = [
+            sd(SeedType.PUBLIC_SOCIAL_PROFILE, "https://github.com/cyb3rkan", "1"),
+            sd(SeedType.PUBLIC_SOCIAL_PROFILE, "https://gitlab.com/cyb3rkan", "2"),
+        ]
+        username = sd(SeedType.USERNAME, "cyb3rkan", "3")
+
+        assert scorer.score([*profiles, username]).score >= scorer.score(profiles).score
+
+
 class TestAnchorRequirement:
     """Context alone cannot identify a person, however much of it there is."""
 

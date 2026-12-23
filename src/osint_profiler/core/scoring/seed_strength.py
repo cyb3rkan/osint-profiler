@@ -137,8 +137,11 @@ class SeedStrengthScorer:
                 )
             )
 
-        combined = distinctiveness.combine([c.distinctiveness for c in contributions])
-        bonus = distinctiveness.corroboration_bonus(len(contributions))
+        signals = _independent_signals(contributions)
+        combined = distinctiveness.combine(
+            [max(c.distinctiveness for c in signal) for signal in signals]
+        )
+        bonus = distinctiveness.corroboration_bonus(len(signals))
         raw_score = min(1.0, combined + bonus)
 
         present_types = {seed.seed_type for seed in seeds}
@@ -150,18 +153,24 @@ class SeedStrengthScorer:
 
         if bonus > 0:
             reasons.append(
-                f"{len(contributions)} independent seeds corroborate each other."
+                f"{len(signals)} independent seeds corroborate each other."
             )
+
+        for signal in signals:
+            if len(signal) > 1:
+                named = ", ".join(repr(c.value) for c in signal)
+                reasons.append(f"{named} carry the same handle, so they count once.")
 
         score = raw_score
 
-        if len(contributions) == 1:
+        if len(signals) == 1:
             # One seed is a lead, not a confirmed identity. However specific a
             # single handle looks, nothing corroborates that it belongs to the
             # person named in the engagement — so it cannot open the gate.
             score = min(score, UNCONFIRMABLE_CEILING)
             reasons.append(
-                "Only one seed supplied; nothing corroborates that it belongs "
+                f"Only one seed {'supplied' if len(contributions) == 1 else 'counts'}; "
+                "nothing corroborates that it belongs "
                 "to the intended person."
             )
 
@@ -201,3 +210,30 @@ class SeedStrengthScorer:
         if score >= self.insufficient_threshold:
             return SeedStrengthLevel.MODERATE
         return SeedStrengthLevel.INSUFFICIENT_SEED
+
+
+def _independent_signals(
+    contributions: list[SeedContribution],
+) -> list[list[SeedContribution]]:
+    """Group the seeds that say the same thing.
+
+    A username and the URL of the account it names are one fact written twice:
+    whoever knows the first can write down the second. So everything carrying
+    one handle is one signal, as strong as its strongest member. The same
+    handle on two platforms is one signal too. It may well be one person, but
+    the handle is all that says so.
+    """
+    signals: dict[str, list[SeedContribution]] = {}
+    for contribution in contributions:
+        handle = _handle_of(contribution)
+        key = f"handle:{handle}" if handle else f"seed:{len(signals)}"
+        signals.setdefault(key, []).append(contribution)
+    return list(signals.values())
+
+
+def _handle_of(contribution: SeedContribution) -> str | None:
+    if contribution.seed_type in (SeedType.USERNAME, SeedType.KNOWN_ALIAS):
+        return contribution.value.lower().lstrip("@")
+    if contribution.seed_type in (SeedType.PUBLIC_SOCIAL_PROFILE, SeedType.WEBSITE):
+        return distinctiveness.profile_handle(contribution.value)
+    return None
