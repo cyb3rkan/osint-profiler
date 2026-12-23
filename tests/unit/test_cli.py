@@ -101,7 +101,7 @@ class TestCLIStatus:
         # the provider reads as ready. Both are correct; silence is not.
         assert "package is not installed" in flat or "anthropic" in flat
 
-    @pytest.mark.parametrize("name", ["ANTHROPIC_API_KEY"])
+    @pytest.mark.parametrize("name", ["ANTHROPIC_API_KEY", "GROQ_API_KEY"])
     def test_status_says_when_the_privacy_mode_is_what_refuses(
         self, monkeypatch: pytest.MonkeyPatch, name: str
     ) -> None:

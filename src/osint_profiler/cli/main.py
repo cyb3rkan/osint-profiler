@@ -222,7 +222,7 @@ def _missing_ai_requirement() -> str:
 
     refused = [
         name
-        for name in ("anthropic",)
+        for name in ("anthropic", "groq")
         if os.environ.get(f"{name.upper()}_API_KEY")
     ]
     if refused and get_settings().privacy_mode is PrivacyMode.STRICT_LOCAL:

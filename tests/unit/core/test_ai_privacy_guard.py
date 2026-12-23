@@ -25,6 +25,7 @@ from osint_profiler.core.providers.ai.conversation import (
     UserTurn,
 )
 from osint_profiler.core.providers.ai.factory import build_ai_service, build_registry
+from osint_profiler.core.providers.ai.groq import GroqProvider
 from osint_profiler.core.providers.ai.mock import MockAIProvider
 from osint_profiler.core.providers.ai.ollama import OllamaProvider
 
@@ -76,6 +77,7 @@ def strict_local(monkeypatch: pytest.MonkeyPatch) -> None:
 def cloud_providers() -> list[AIProvider]:
     return [
         AnthropicProvider(api_key="k", client=ExplodingClient()),
+        GroqProvider(api_key="k"),
         NewVendor(),
         NewModel(),
     ]
@@ -118,7 +120,7 @@ class TestLocalProvidersAreNot:
     def test_ollama_is_chosen_over_a_refused_cloud_provider(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+        monkeypatch.setenv("GROQ_API_KEY", "k")
         monkeypatch.setenv("OSINT_AI_PROVIDER", "ollama")
 
         assert OllamaProvider().is_available()

@@ -92,7 +92,7 @@ def _add_evidence(investigation_id: str, database: Path) -> None:
 def every_provider_configured(monkeypatch: pytest.MonkeyPatch) -> None:
     """Everything strict_local has to refuse, set up at once."""
     monkeypatch.setenv("OSINT_PRIVACY_MODE", "strict_local")
-    for name in ("BRAVE_API_KEY", "ANTHROPIC_API_KEY"):
+    for name in ("BRAVE_API_KEY", "ANTHROPIC_API_KEY", "GROQ_API_KEY"):
         monkeypatch.setenv(name, "test-key-not-real")
     monkeypatch.setenv("OSINT_AI_PROVIDER", "ollama")
     monkeypatch.setenv("OLLAMA_BASE_URL", "http://192.168.1.10:11434")
