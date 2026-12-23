@@ -112,6 +112,12 @@ def findings_response(
     )
 
 
+@pytest.fixture(autouse=True)
+def cloud_allowed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The default mode is strict_local, where this provider refuses to run."""
+    monkeypatch.setenv("OSINT_PRIVACY_MODE", "cloud_assisted")
+
+
 def one_finding(**overrides: Any) -> dict[str, Any]:
     finding = {
         "finding": "The subject maintains a public GitHub profile",

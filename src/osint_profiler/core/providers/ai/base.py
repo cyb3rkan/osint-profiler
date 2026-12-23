@@ -26,6 +26,10 @@ becomes a typed object nobody checked. Providers return JSON validated against
 a schema, and anything that fails validation is a provider error rather than a
 best-effort reading.
 
+**A cloud provider does not run in strict_local (§7).** The mode means nothing
+about the subject leaves this machine. `AIProvider` refuses on behalf of its
+subclasses, so a provider added later is covered without its author knowing.
+
 What is deliberately absent: no provider ships in this phase. §40 asks for the
 interface first and a reference implementation second, and an interface written
 against one vendor's SDK is an interface shaped by that vendor.
@@ -35,11 +39,14 @@ from __future__ import annotations
 
 import json
 from abc import ABC, abstractmethod
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import TYPE_CHECKING
+from functools import wraps
+from typing import TYPE_CHECKING, Any, ClassVar
 
+from osint_profiler.config import PrivacyMode, get_settings
 from osint_profiler.core.models import Evidence
 from osint_profiler.core.providers.ai.fencing import fence_safe, flatten
 
@@ -258,6 +265,29 @@ class AIResult:
         return self.of_type(FindingType.INFERENCE)
 
 
+def _refusing_call(
+    method: Callable[..., Awaitable[Any]],
+) -> Callable[..., Awaitable[Any]]:
+    """`method`, unless the privacy mode forbids the provider to run."""
+
+    @wraps(method)
+    async def guarded(self: AIProvider, *args: Any, **kwargs: Any) -> Any:
+        refusal = self.privacy_refusal()
+        if refusal:
+            raise AIProviderUnavailableError(refusal)
+        return await method(self, *args, **kwargs)
+
+    return guarded
+
+
+def _refusing_check(method: Callable[..., bool]) -> Callable[..., bool]:
+    @wraps(method)
+    def guarded(self: AIProvider) -> bool:
+        return not self.privacy_refusal() and method(self)
+
+    return guarded
+
+
 class AIProvider(ABC):
     """Interface implemented every AI backend.
 
@@ -272,6 +302,38 @@ class AIProvider(ABC):
 
     #: Model identifier, when the provider exposes one.
     model: str = ""
+
+    #: Whether calls leave this machine. True unless a provider says otherwise,
+    #: so forgetting to say gets it refused rather than trusted.
+    is_cloud: ClassVar[bool] = True
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        """Put the privacy guard in front of whatever a provider defines."""
+        super().__init_subclass__(**kwargs)
+        for name in ("analyze", "converse"):
+            if name in cls.__dict__:
+                setattr(cls, name, _refusing_call(cls.__dict__[name]))
+        if "is_available" in cls.__dict__:
+            cls.is_available = _refusing_check(  # type: ignore[method-assign]
+                cls.__dict__["is_available"]
+            )
+
+    def leaves_machine(self) -> bool:
+        """Whether a call sends data off this machine.
+
+        A provider whose address is configurable overrides this: being local
+        by design says nothing about where it was pointed.
+        """
+        return self.is_cloud
+
+    def privacy_refusal(self) -> str:
+        """Why the privacy mode forbids this provider, or empty if it does not."""
+        if self.leaves_machine() and get_settings().privacy_mode is PrivacyMode.STRICT_LOCAL:
+            return (
+                f"{self.name} is not on this machine and the privacy mode is strict_local; "
+                "nothing was sent. Set OSINT_PRIVACY_MODE=cloud_assisted to allow it"
+            )
+        return ""
 
     @abstractmethod
     async def analyze(self, request: AIRequest) -> AIResult:
@@ -301,7 +363,7 @@ class AIProvider(ABC):
 
     def is_available(self) -> bool:
         """Whether this provider can currently run."""
-        return True
+        return not self.privacy_refusal()
 
     def estimated_tokens(self, request: AIRequest) -> int:
         """Rough token count for `request`, for a pre-flight budget check.

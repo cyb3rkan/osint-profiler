@@ -156,6 +156,14 @@ All keys are optional. `osint-profiler status` reports what is configured, and
 `osint-profiler privacy disclosures` reports which third parties your current
 configuration will expose the subject's data to.
 
+The default privacy mode is `strict_local`. In it, cloud models (Anthropic), the search provider, and an Ollama server on any host other than
+`localhost`, `127.0.0.1` or `[::1]` are refused before anything is sent, even
+when a key is set. From a container, `host.docker.internal` counts as another
+host. Set `OSINT_PRIVACY_MODE=cloud_assisted` to allow them.
+
+The mode does not stop collection: collectors still request public pages and
+look up domains, so those sites and the DNS resolver see the requests.
+
 ## Status
 
 🚧 **Pre-alpha** — The console platform is complete and reviewed as of Phase 55;

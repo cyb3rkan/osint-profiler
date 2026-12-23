@@ -37,11 +37,13 @@ from osint_profiler.cli import tree as tree_cli
 from osint_profiler.cli import visual as visual_cli
 from osint_profiler.cli._context import make_console
 from osint_profiler.config import PrivacyMode, get_settings
+from osint_profiler.core.privacy import describe_disclosures
 from osint_profiler.core.providers.ai.factory import (
     available_provider_names as ai_provider_names,
 )
 from osint_profiler.core.providers.ai.ollama import DEFAULT_BASE_URL as DEFAULT_OLLAMA_URL
 from osint_profiler.core.providers.ai.ollama import DEFAULT_MODEL as DEFAULT_OLLAMA_MODEL
+from osint_profiler.core.providers.ai.ollama import OllamaProvider
 from osint_profiler.core.providers.ai.ollama import probe as probe_ollama
 from osint_profiler.core.providers.search.factory import available_provider_names
 
@@ -142,6 +144,14 @@ def _search_provider_status(configured: str) -> str:
     usable = available_provider_names()
 
     if not usable:
+        if (
+            os.environ.get("BRAVE_API_KEY")
+            and get_settings().privacy_mode is PrivacyMode.STRICT_LOCAL
+        ):
+            return (
+                "[yellow]brave key set, but strict_local refuses search providers; "
+                "set OSINT_PRIVACY_MODE=cloud_assisted to allow them[/yellow]"
+            )
         if configured:
             return f"{configured} [yellow](no API key)[/yellow]"
         return "[dim]not configured[/dim]"
@@ -206,7 +216,21 @@ def _ollama_note() -> str:
 
 def _missing_ai_requirement() -> str:
     """Name what stands between the configured provider and a usable one."""
-    if not os.environ.get("ANTHROPIC_API_KEY"):
+    ollama = OllamaProvider()
+    if ollama.enabled and (refusal := ollama.privacy_refusal()):
+        return refusal
+
+    refused = [
+        name
+        for name in ("anthropic",)
+        if os.environ.get(f"{name.upper()}_API_KEY")
+    ]
+    if refused and get_settings().privacy_mode is PrivacyMode.STRICT_LOCAL:
+        return (
+            f"{', '.join(refused)} key set, but strict_local refuses cloud models; "
+            "set OSINT_PRIVACY_MODE=cloud_assisted to allow them"
+        )
+    if "anthropic" not in refused:
         return ""
 
     try:
@@ -218,34 +242,32 @@ def _missing_ai_requirement() -> str:
 
 
 def _privacy_mode_status(mode: PrivacyMode) -> str:
-    """Report the mode, and whether the configuration actually honours it.
+    """Report the mode, what it refuses, and what it does not cover.
 
-    The setting used to be printed bare. An operator reading `strict_local`
-    concluded their work stayed on the machine, and was wrong the moment a
-    provider key was configured — the mode is a label and nothing enforces it.
-    A privacy control that only describes itself converts caution into false
-    confidence, so where the label and the wiring disagree, the disagreement
-    is what gets printed.
+    Computed from what can run rather than assumed from the setting, so a guard
+    that failed would show here. The collectors are named because they still
+    ask public sites about the subject, and "enforced" alone would read as
+    "nothing leaves".
     """
     if mode is not PrivacyMode.STRICT_LOCAL:
         return mode.value
 
-    remote = [
-        name
-        for name, ready in (
-            ("search", bool(available_provider_names())),
-            ("AI", bool(ai_provider_names())),
+    report = describe_disclosures(
+        get_settings(),
+        search_ready=bool(available_provider_names()),
+        ai_ready=bool(ai_provider_names()),
+    )
+    if report.mode_is_contradicted:
+        return (
+            f"{mode.value} [red](not enforced)[/red] "
+            "[dim]· a provider it should refuse can run — "
+            "run `privacy disclosures`[/dim]"
         )
-        if ready
-    ]
-
-    if not remote:
-        return f"{mode.value} [green](nothing configured to leave)[/green]"
 
     return (
-        f"{mode.value} [red](not enforced)[/red] "
-        f"[dim]· {' and '.join(remote)} provider(s) will see target data — "
-        "run `privacy disclosures`[/dim]"
+        f"{mode.value} [green](enforced)[/green] "
+        "[dim]· cloud AI, search and remote Ollama are refused; collectors still "
+        "query public sites — run `privacy disclosures`[/dim]"
     )
 
 

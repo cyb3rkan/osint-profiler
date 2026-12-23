@@ -13,14 +13,24 @@ them.
 **No provider is required.** The core has to run when no search key is
 configured at all. Providers report their own availability and a missing one
 degrades the investigation rather than ending it.
+
+**A cloud engine does not run in strict_local (§7).** A query carries the
+subject's name. `SearchProvider` refuses on behalf of its subclasses, as
+`AIProvider` does, so an engine added later is covered without its author
+knowing.
 """
 
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import wraps
+from typing import Any, ClassVar
 from urllib.parse import urlsplit
+
+from osint_profiler.config import PrivacyMode, get_settings
 
 #: Schemes a search result may point at. Anything else is not a public web
 #: page and must never reach the fetcher.
@@ -110,6 +120,29 @@ class SearchResponse:
         return len(self.results)
 
 
+def _refusing_search(
+    method: Callable[..., Awaitable[SearchResponse]],
+) -> Callable[..., Awaitable[SearchResponse]]:
+    """`method`, unless the privacy mode forbids the provider to run."""
+
+    @wraps(method)
+    async def guarded(self: SearchProvider, *args: Any, **kwargs: Any) -> SearchResponse:
+        refusal = self.privacy_refusal()
+        if refusal:
+            raise SearchProviderUnavailableError(refusal)
+        return await method(self, *args, **kwargs)
+
+    return guarded
+
+
+def _refusing_check(method: Callable[..., bool]) -> Callable[..., bool]:
+    @wraps(method)
+    def guarded(self: SearchProvider) -> bool:
+        return not self.privacy_refusal() and method(self)
+
+    return guarded
+
+
 class SearchProvider(ABC):
     """Interface implemented by every search backend."""
 
@@ -117,6 +150,32 @@ class SearchProvider(ABC):
     #: part of the cache key, so one provider's results are never attributed
     #: to another.
     name: str = "unnamed"
+
+    #: Whether queries leave this machine. True unless a provider says
+    #: otherwise, so forgetting to say gets it refused rather than trusted.
+    is_cloud: ClassVar[bool] = True
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        """Put the privacy guard in front of whatever a provider defines."""
+        super().__init_subclass__(**kwargs)
+        if "search" in cls.__dict__:
+            cls.search = _refusing_search(  # type: ignore[assignment, method-assign]
+                cls.__dict__["search"]
+            )
+        if "is_available" in cls.__dict__:
+            cls.is_available = _refusing_check(  # type: ignore[method-assign]
+                cls.__dict__["is_available"]
+            )
+
+    def privacy_refusal(self) -> str:
+        """Why the privacy mode forbids this provider, or empty if it does not."""
+        if self.is_cloud and get_settings().privacy_mode is PrivacyMode.STRICT_LOCAL:
+            return (
+                f"{self.name} is a cloud search provider and the privacy mode is "
+                "strict_local; nothing was sent. Set "
+                "OSINT_PRIVACY_MODE=cloud_assisted to allow it"
+            )
+        return ""
 
     @abstractmethod
     async def search(self, query: SearchQuery) -> SearchResponse:
@@ -132,7 +191,7 @@ class SearchProvider(ABC):
         Callers use this to skip an unconfigured provider instead of treating
         its absence as a failure.
         """
-        return True
+        return not self.privacy_refusal()
 
     def estimated_cost(self, query: SearchQuery) -> float:
         """Estimated cost in USD of running `query`.

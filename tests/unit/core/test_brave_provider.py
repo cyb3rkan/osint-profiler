@@ -40,6 +40,12 @@ def brave_payload() -> dict[str, Any]:
     return json.loads(FIXTURE.read_text(encoding="utf-8"))
 
 
+@pytest.fixture(autouse=True)
+def cloud_allowed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The default mode is strict_local, where this provider refuses to run."""
+    monkeypatch.setenv("OSINT_PRIVACY_MODE", "cloud_assisted")
+
+
 @pytest.fixture
 def provider() -> BraveSearchProvider:
     return BraveSearchProvider(api_key="test-key")

@@ -116,14 +116,17 @@ class SearchService:
                 error=(
                     f"No search provider named {name!r} is registered"
                     if name
-                    else "No search provider is configured"
+                    else self._refusal() or "No search provider is configured"
                 ),
             )
 
         if not backend.is_available():
             return SearchOutcome(
                 response=None,
-                error=f"Search provider {backend.name!r} is not configured",
+                error=(
+                    backend.privacy_refusal()
+                    or f"Search provider {backend.name!r} is not configured"
+                ),
             )
 
         # Cache is consulted before the budget on purpose. A cached query costs
@@ -199,6 +202,11 @@ class SearchService:
     def has_provider(self) -> bool:
         """Whether any usable provider is registered."""
         return self._first_available() is not None
+
+    def _refusal(self) -> str:
+        """The privacy mode's objection to a registered provider, if it has one."""
+        providers = (self.registry.get(name) for name in self.registry.names())
+        return next((r for p in providers if p and (r := p.privacy_refusal())), "")
 
     def _first_available(self) -> SearchProvider | None:
         """Return the first provider able to run, if any."""

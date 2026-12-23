@@ -279,6 +279,17 @@ class TestPrivacyOverHttp:
 
         assert "sends nothing to its developers" in body["caveat"]
 
+    def test_a_search_key_does_not_contradict_strict_local(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("BRAVE_API_KEY", "test-key-not-real")
+
+        body = client.get("/privacy/disclosures").json()
+
+        assert body["privacy_mode"] == "strict_local"
+        assert body["mode_is_contradicted"] is False
+        assert "refuses cloud AI models" in body["summary"]
+
     def test_deleting_reports_what_it_removed(
         self, client: TestClient, seeded: str
     ) -> None:

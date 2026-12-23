@@ -176,8 +176,56 @@ class TestTheModeIsNotAllowedToReassure:
         """Where an operator will actually read it."""
         report = describe_disclosures(settings(), search_ready=True)
 
-        assert "does not prevent this" in report.summary()
-        assert "the mode is a label" in report.summary()
+        assert "should have refused" in report.summary()
+        assert "refuses cloud AI" not in report.summary()
+
+    def test_what_strict_local_refuses_is_stated(self) -> None:
+        summary = describe_disclosures(settings()).summary()
+
+        for refused in ("cloud AI models", "search providers", "remote Ollama"):
+            assert refused in summary
+
+    def test_what_strict_local_does_not_cover_is_stated_with_it(self) -> None:
+        """Collectors still ask public sites about the subject. A summary that
+        only listed refusals would read as "nothing leaves"."""
+        report = describe_disclosures(settings())
+
+        assert not report.is_local_only
+        assert "2 third parties will see" in report.summary()
+        assert "Collectors still" in report.summary()
+
+    def test_cloud_assisted_claims_no_refusals(self) -> None:
+        report = describe_disclosures(settings(mode=PrivacyMode.CLOUD_ASSISTED))
+
+        assert "refuses" not in report.summary()
+
+    def test_a_local_model_is_neither_a_disclosure_nor_a_contradiction(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """It is the one model strict_local allows, because it is not elsewhere."""
+        monkeypatch.setenv("OSINT_AI_PROVIDER", "ollama")
+        monkeypatch.setenv("OLLAMA_BASE_URL", "http://localhost:11434")
+
+        report = describe_disclosures(settings(), ai_ready=True)
+
+        assert report.mode_is_contradicted is False
+        assert Destination.AI_PROVIDER not in {d.destination for d in report.disclosures}
+
+    def test_a_remote_ollama_is_a_disclosure_where_it_is_allowed(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("OSINT_PRIVACY_MODE", "cloud_assisted")
+        monkeypatch.setenv("OSINT_AI_PROVIDER", "ollama")
+        monkeypatch.setenv("OLLAMA_BASE_URL", "http://192.168.1.10:11434")
+
+        report = describe_disclosures(
+            settings(mode=PrivacyMode.CLOUD_ASSISTED), ai_ready=True
+        )
+
+        (ai,) = [
+            d for d in report.disclosures if d.destination is Destination.AI_PROVIDER
+        ]
+        assert ai.via == "ollama"
 
     def test_fetching_public_pages_does_not_contradict_local_mode(self) -> None:
         """Fetching is inherent to OSINT. Calling it a contradiction would make

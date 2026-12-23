@@ -88,6 +88,16 @@ def _add_evidence(investigation_id: str, database: Path) -> None:
     )
 
 
+@pytest.fixture
+def every_provider_configured(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Everything strict_local has to refuse, set up at once."""
+    monkeypatch.setenv("OSINT_PRIVACY_MODE", "strict_local")
+    for name in ("BRAVE_API_KEY", "ANTHROPIC_API_KEY"):
+        monkeypatch.setenv(name, "test-key-not-real")
+    monkeypatch.setenv("OSINT_AI_PROVIDER", "ollama")
+    monkeypatch.setenv("OLLAMA_BASE_URL", "http://192.168.1.10:11434")
+
+
 class TestDisclosures:
     def test_a_run_with_no_providers_says_nothing_leaves(self) -> None:
         result = runner.invoke(app, ["privacy", "disclosures"])
@@ -107,24 +117,38 @@ class TestDisclosures:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setenv("BRAVE_API_KEY", "test-key-not-real")
+        monkeypatch.setenv("OSINT_PRIVACY_MODE", "cloud_assisted")
 
         result = runner.invoke(app, ["privacy", "disclosures"])
 
         assert "Search provider" in flat(result.output)
 
+    def test_strict_local_refuses_every_configured_provider(
+        self, every_provider_configured: None
+    ) -> None:
+        """Keys are set and none of them is a disclosure, because none is used."""
+        result = runner.invoke(app, ["privacy", "disclosures"])
+
+        output = flat(result.output.replace("│", ""))
+        assert "refuses cloud AI models, search providers and a remote Ollama" in output
+        assert "Search provider" not in output
+        assert "AI provider" not in output
+        assert "not enforced" not in output
+
     def test_a_contradicted_mode_is_called_out(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """The failure this command was written for: a label that outranks the
-        wiring in an operator's head while having no authority over it."""
-        monkeypatch.setenv("BRAVE_API_KEY", "test-key-not-real")
-        monkeypatch.setenv("OSINT_PRIVACY_MODE", "strict_local")
+        """The guard makes this unreachable, so reaching it is a fault to report
+        and not a state to describe calmly."""
+        monkeypatch.setattr(
+            "osint_profiler.cli.privacy.available_provider_names", lambda: ["leaky"]
+        )
 
         result = runner.invoke(app, ["privacy", "disclosures"])
 
         output = flat(result.output)
-        assert "is not enforced" in output
-        assert "unset the provider keys" in output
+        assert "is not being enforced" in output
+        assert "Unset the provider keys" in output
 
     def test_the_dns_resolver_is_named(self) -> None:
         """It learns which domains an investigation is interested in."""
@@ -133,22 +157,54 @@ class TestDisclosures:
         assert "DNS resolver" in flat(result.output)
 
 
-class TestStatusStopsReassuring:
-    def test_strict_local_with_no_providers_reads_as_honoured(self) -> None:
-        result = runner.invoke(app, ["status"])
+class TestStatusSaysWhatTheModeDoes:
+    def test_strict_local_is_enforced_whatever_is_configured(
+        self, every_provider_configured: None
+    ) -> None:
+        output = flat(runner.invoke(app, ["status"]).output)
 
-        assert "nothing configured to leave" in flat(result.output)
+        assert "strict_local (enforced)" in output
+        assert "cloud AI, search and remote Ollama are refused" in output
+        assert "not enforced" not in output
+        assert "(ready)" not in output
 
-    def test_strict_local_with_a_provider_reads_as_unenforced(
+    def test_it_does_not_claim_that_collectors_stay_home(self) -> None:
+        output = flat(runner.invoke(app, ["status"]).output)
+
+        assert "collectors still query public sites" in output
+        assert "privacy disclosures" in output
+
+    def test_a_refused_search_key_is_not_reported_as_missing(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setenv("BRAVE_API_KEY", "test-key-not-real")
+        monkeypatch.setenv("OSINT_SEARCH_PROVIDER", "brave")
 
-        result = runner.invoke(app, ["status"])
+        output = flat(runner.invoke(app, ["status"]).output)
 
-        output = flat(result.output)
-        assert "not enforced" in output
-        assert "privacy disclosures" in output
+        assert "strict_local refuses search providers" in output
+        assert "no API key" not in output
+
+    def test_a_refused_ollama_names_its_address_as_the_reason(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("OSINT_AI_PROVIDER", "ollama")
+        monkeypatch.setenv("OLLAMA_BASE_URL", "http://192.168.1.10:11434")
+
+        output = flat(runner.invoke(app, ["status"]).output)
+
+        assert "point OLLAMA_BASE_URL at localhost" in output
+
+    def test_a_provider_that_got_past_the_guard_is_called_out(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            "osint_profiler.cli.main.available_provider_names", lambda: ["leaky"]
+        )
+
+        assert "strict_local (not enforced)" in flat(
+            runner.invoke(app, ["status"]).output
+        )
 
 
 class TestDeletion:

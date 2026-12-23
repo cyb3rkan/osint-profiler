@@ -46,6 +46,8 @@ class MockAIProvider(AIProvider):
     tasks it cares about.
     """
 
+    is_cloud = False
+
     name: str = "mock"
     model: str = "mock-1"
     responses: dict[str, list[AIFinding]] = field(default_factory=dict)

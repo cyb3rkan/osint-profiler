@@ -92,6 +92,15 @@ def build_ai_service(
     )
 
 
+def selected_provider() -> AIProvider | None:
+    """The provider a run would use now, or None if none could run.
+
+    Not always the configured one: a named provider with no key falls through
+    to one that has it, and a disclosure has to name the one that is used.
+    """
+    return build_ai_service()._select()
+
+
 def available_provider_names(*, extra: list[AIProvider] | None = None) -> list[str]:
     """Names of the AI providers that could run right now.
 

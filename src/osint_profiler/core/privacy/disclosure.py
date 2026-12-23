@@ -11,17 +11,19 @@ A domain lookup over DNS-over-HTTPS tells the resolver which domains an
 investigation is interested in. None of that is a phone-home and all of it is
 the subject's data leaving the machine.
 
-The specific failure this closes: `privacy_mode` was displayed on the status
-screen and read by nothing. An operator saw `strict_local`, concluded their
-work stayed local, and was wrong the moment they configured a search key — the
-setting had no authority over anything. A privacy control that only describes
-itself is worse than none, because it converts an operator's caution into
-false confidence.
+`privacy_mode` was once displayed and read by nothing, so an operator who saw
+`strict_local` was wrong the moment they configured a search key. The providers
+now enforce it: under strict_local a cloud model, a search engine and an Ollama
+server on another machine all refuse before sending anything.
 
-So disclosure is computed from what is *configured to run*, never from what the
-mode claims. Where the two disagree, the configuration wins and the
-disagreement is reported: a mode that cannot be enforced must not be allowed to
-reassure.
+What the mode does not stop is collection itself. Reading a public profile
+means asking the site for it, and the site, like the DNS resolver, is a third
+party. That is stated next to the refusals, because "strict" is easily heard as
+"nothing leaves".
+
+Disclosure is still computed from what is *able to run*, never from what the
+mode claims. If the two ever disagree a guard has failed, and that is reported
+rather than assumed impossible.
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 
 from osint_profiler.config import AppSettings, PrivacyMode
+from osint_profiler.core.providers.ai.factory import selected_provider
 
 
 class Destination(StrEnum):
@@ -80,9 +83,8 @@ class DisclosureReport:
 
     disclosures: list[Disclosure] = field(default_factory=list)
     mode: PrivacyMode = PrivacyMode.STRICT_LOCAL
-    #: True when the mode claims local-only processing and the configuration
-    #: contradicts it. The single most important field here: it is the case
-    #: where an operator's belief and their setup have come apart.
+    #: True when the mode is strict_local and a provider it should refuse can
+    #: run anyway. The guards make that unreachable, so it reports a fault.
     mode_is_contradicted: bool = False
 
     def __len__(self) -> int:
@@ -101,10 +103,11 @@ class DisclosureReport:
     def summary(self) -> str:
         """The line an operator reads before starting a run."""
         if self.is_local_only:
-            return (
+            line = (
                 "Nothing about the subject leaves this machine under the "
                 "current configuration."
             )
+            return f"{line} {self._refusals()}".rstrip()
 
         parties = len(self.third_parties)
         line = (
@@ -113,16 +116,27 @@ class DisclosureReport:
         )
 
         if self.mode_is_contradicted:
-            # Stated as a correction rather than a note. The operator set a
-            # mode that says otherwise, and leaving that unaddressed means the
-            # sentence above competes with a setting they trust.
-            line += (
-                f" Privacy mode is {self.mode.value}, which does not prevent "
-                "this — the mode is a label, and the configuration below is "
-                "what runs."
+            return (
+                f"{line} Privacy mode is {self.mode.value}, which should have "
+                "refused a provider listed below and did not. Treat this as a "
+                "fault, not a setting."
             )
 
+        if refusals := self._refusals():
+            line += (
+                f" {refusals} Collectors still request public pages and look up "
+                "domains; that is what is listed below."
+            )
         return line
+
+    def _refusals(self) -> str:
+        """What the mode keeps from running, or empty if it refuses nothing."""
+        if self.mode is not PrivacyMode.STRICT_LOCAL:
+            return ""
+        return (
+            f"Privacy mode {self.mode.value} refuses cloud AI models, search "
+            "providers and a remote Ollama server: none of them is sent anything."
+        )
 
     def caveat(self) -> str:
         """What no configuration of this platform changes."""
@@ -165,11 +179,18 @@ def describe_disclosures(
             )
         )
 
-    if ai_ready:
+    # Who would be used, not who was named: the two differ when the named
+    # provider has no key and another one does.
+    model = selected_provider() if ai_ready else None
+    if ai_ready and (model is None or model.leaves_machine()):
         disclosures.append(
             Disclosure(
                 destination=Destination.AI_PROVIDER,
-                via=settings.ai_provider or "configured provider",
+                via=(
+                    model.name
+                    if model
+                    else settings.ai_provider or "configured provider"
+                ),
                 what=(
                     "collected evidence about the subject, including text from "
                     "pages and profiles"
