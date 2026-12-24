@@ -76,6 +76,8 @@ MAX_DETAIL_LENGTH = 300
 #: claim instead would look the same as not answering.
 _EVERY_PART = "every part"
 
+_NO_MODEL = "no model was available"
+
 #: Confidence a claim may not exceed when every source behind it is weak.
 #:
 #: Set where a number stops being defensible rather than where it stops being
@@ -183,6 +185,9 @@ class CriticReport:
     #: Why the model pass did not run, or stopped early. Empty when it
     #: finished, or when there was nothing for it to read.
     model_unavailable: str = ""
+    #: The same in fixed words. `model_unavailable` can quote a provider's
+    #: error, which may hold an address or a credential.
+    model_stopped: str = ""
 
     tokens: int = 0
     cost: float = 0.0
@@ -216,7 +221,8 @@ class CriticReport:
                 for c in self.critiques
             ),
         ]
-        investigation.critic = self.describe()
+        # Not `describe`: the case is exported and shared.
+        investigation.critic = self._line(self.model_stopped)
 
     @property
     def is_clean(self) -> bool:
@@ -224,16 +230,19 @@ class CriticReport:
 
     def describe(self) -> str:
         """One line an operator can read."""
+        return self._line(self.model_unavailable)
+
+    def _line(self, unavailable: str) -> str:
         if not self.critiques and not self.passed:
             return "no claims to review"
 
         line = f"{len(self.critiques)} defect(s) in {self.passed + len(self.critiques)} claim(s)"
-        if self.model_unavailable and self.read_by_model:
-            line += f", {self.not_reviewed} not read by a model ({self.model_unavailable})"
-        elif self.model_unavailable:
+        if unavailable and self.read_by_model:
+            line += f", {self.not_reviewed} not read by a model ({unavailable})"
+        elif unavailable:
             # Named because a clean deterministic pass is a weaker statement
             # than a clean full one, and the difference must not be silent.
-            line += f"; support not read by a model ({self.model_unavailable})"
+            line += f"; support not read by a model ({unavailable})"
         elif self.not_reviewed:
             line += f", {self.not_reviewed} not read by a model"
         return line
@@ -285,6 +294,7 @@ class Critic:
         if self.ai is None or not inferences:
             if self.ai is None and inferences:
                 report.model_unavailable = "no AI provider is configured"
+                report.model_stopped = _NO_MODEL
             return
 
         requests = _by_citation(inferences[: self.max_reviewed])
@@ -309,6 +319,13 @@ class Critic:
             if not outcome.succeeded:
                 # The next request would meet the same provider or budget.
                 report.model_unavailable = outcome.describe()
+                report.model_stopped = (
+                    _NO_MODEL
+                    if outcome.unavailable
+                    else "the budget refused it"
+                    if outcome.refused_by_budget
+                    else "the model failed"
+                )
                 break
 
             unread -= len(reviewed)

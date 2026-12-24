@@ -27,6 +27,8 @@ from osint_profiler.core.analysts.critic import (
     Critique,
     Defect,
 )
+from osint_profiler.core.budget.engine import BudgetEngine
+from osint_profiler.core.budget.model import BudgetLimits
 from osint_profiler.core.models import (
     Confidence,
     Evidence,
@@ -641,6 +643,39 @@ class TestWhatIsKept:
         assert (kept.inference_id, kept.claim) == ("i1", "A claim")
         assert (kept.defect, kept.reason) == ("unsupported", "no evidence")
         assert target.critic == report.describe()
+
+    @ASYNC
+    @pytest.mark.parametrize(
+        ("critic", "kept"),
+        [
+            (
+                critic_with(failure=AIResponseError("http://ada:pw@10.0.0.5 said secret")),
+                "the model failed",
+            ),
+            (critic_with(available=False), "no model was available"),
+            (Critic(), "no model was available"),
+            (
+                Critic(
+                    ai=AIService(
+                        registry=critic_with().ai.registry,  # type: ignore[union-attr]
+                        budget=BudgetEngine(BudgetLimits(max_ai_tokens=1)),
+                    )
+                ),
+                "the budget refused it",
+            ),
+        ],
+    )
+    async def test_a_providers_error_text_is_not_kept(self, critic: Critic, kept: str) -> None:
+        """It can name a host or carry a credential, and the case is exported."""
+        target = self.case()
+
+        report = await critic.review([make_inference()], [make_evidence()])
+        report.record_on(target)
+
+        assert target.critic == (
+            f"0 defect(s) in 1 claim(s); support not read by a model ({kept})"
+        )
+        assert "secret" not in target.model_dump_json()
 
     def test_a_later_review_replaces_what_it_repeats_and_keeps_the_rest(self) -> None:
         """A second review without a model must not clear what the first found."""
