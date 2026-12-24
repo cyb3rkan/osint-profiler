@@ -5,7 +5,8 @@ identity resolution. It exists because the alternative — starting a broad
 automated search from a common name — profiles the wrong people.
 
 The scoring rule that matters: strength comes from *distinctiveness*, not from
-the number of seeds supplied. Ten weak seeds do not add up to an identity.
+the number of seeds supplied. Ten weak seeds do not add up to an identity, and
+a weak seed beside a strong one does not corroborate it.
 Every score carries the reasons behind it, because an operator has to be able
 to argue with the gate's decision.
 """
@@ -44,6 +45,12 @@ ANCHOR_TYPES: frozenset[SeedType] = frozenset(
         SeedType.KNOWN_ALIAS,
     }
 )
+
+#: What a seed that is no identifier itself must reach to corroborate another.
+#: A city (0.1), a lone first name (0.15) or a name made only of very common
+#: parts (0.2) fits too many people to say that a handle belongs to the right
+#: one. A school or employer (0.25) or a less common name (0.3) can.
+MIN_CORROBORATION = 0.25
 
 #: Seeds worth suggesting when the set is too weak, in the order we ask for them.
 SUGGESTED_TYPES: tuple[SeedType, ...] = (
@@ -138,10 +145,16 @@ class SeedStrengthScorer:
             )
 
         signals = _independent_signals(contributions)
+        corroborating = [signal for signal in signals if _corroborates(signal)]
+        # Weak signals stay out of the sum too. Small as each is, enough of
+        # them would carry a closed set over the threshold.
         combined = distinctiveness.combine(
-            [max(c.distinctiveness for c in signal) for signal in signals]
+            [
+                max(c.distinctiveness for c in signal)
+                for signal in corroborating or signals
+            ]
         )
-        bonus = distinctiveness.corroboration_bonus(len(signals))
+        bonus = distinctiveness.corroboration_bonus(len(corroborating))
         raw_score = min(1.0, combined + bonus)
 
         present_types = {seed.seed_type for seed in seeds}
@@ -153,7 +166,14 @@ class SeedStrengthScorer:
 
         if bonus > 0:
             reasons.append(
-                f"{len(signals)} independent seeds corroborate each other."
+                f"{len(corroborating)} independent seeds corroborate each other."
+            )
+
+        weak = [c for signal in signals if not _corroborates(signal) for c in signal]
+        if weak and len(signals) > 1:
+            reasons.append(
+                f"{', '.join(repr(c.value) for c in weak)} fits too many people, "
+                "so it corroborates no one."
             )
 
         for signal in signals:
@@ -163,11 +183,12 @@ class SeedStrengthScorer:
 
         score = raw_score
 
-        if len(signals) == 1:
+        if len(corroborating) <= 1:
             # One seed is a lead, not a confirmed identity. However specific a
             # single handle looks, nothing corroborates that it belongs to the
             # person named in the engagement — so it cannot open the gate.
             score = min(score, UNCONFIRMABLE_CEILING)
+        if len(corroborating) == 1 or len(signals) == 1:
             reasons.append(
                 f"Only one seed {'supplied' if len(contributions) == 1 else 'counts'}; "
                 "nothing corroborates that it belongs "
@@ -229,6 +250,13 @@ def _independent_signals(
         key = f"handle:{handle}" if handle else f"seed:{len(signals)}"
         signals.setdefault(key, []).append(contribution)
     return list(signals.values())
+
+
+def _corroborates(signal: list[SeedContribution]) -> bool:
+    """Whether a signal is specific enough to back up another one."""
+    return any(
+        c.seed_type in ANCHOR_TYPES or c.distinctiveness >= MIN_CORROBORATION for c in signal
+    )
 
 
 def _handle_of(contribution: SeedContribution) -> str | None:

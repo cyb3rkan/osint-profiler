@@ -165,7 +165,7 @@ class TestOneHandleIsOneSignal:
             (SeedType.EMAIL, "erkan@example.org"),
             (SeedType.DOMAIN, "erkan.example"),
             (SeedType.FULL_NAME, "Erkan Şahin"),
-            (SeedType.CITY, "Elazığ"),
+            (SeedType.SCHOOL, "Fırat Üniversitesi"),
         ],
     )
     def test_a_second_kind_of_signal_still_opens_it(
@@ -212,6 +212,86 @@ class TestOneHandleIsOneSignal:
         username = sd(SeedType.USERNAME, "cyb3rkan", "3")
 
         assert scorer.score([*profiles, username]).score >= scorer.score(profiles).score
+
+
+class TestAWeakSeedCorroboratesNothing:
+    """Found live: a handle, its own URL and a city scored 0.94 and opened the
+    gate, though the city was said to identify no one."""
+
+    HANDLE = (
+        (SeedType.USERNAME, "cyb3rkan"),
+        (SeedType.PUBLIC_SOCIAL_PROFILE, "https://github.com/cyb3rkan"),
+    )
+    WEAK = (
+        (SeedType.CITY, "Elazığ"),
+        (SeedType.COUNTRY, "Türkiye"),
+        (SeedType.CITY, "Ankara"),
+        (SeedType.FULL_NAME, "Erkan"),
+        # A name whose every part is very common, and a picture nobody has read.
+        (SeedType.FULL_NAME, "Mehmet Yılmaz"),
+        (SeedType.IMAGE, "photo.jpg"),
+    )
+
+    @pytest.mark.parametrize(
+        "anchor",
+        [
+            HANDLE,
+            ((SeedType.USERNAME, "adalovelace99"),),
+            ((SeedType.EMAIL, "erkan@acme.example"),),
+            ((SeedType.DOMAIN, "erkan.example"),),
+        ],
+    )
+    @pytest.mark.parametrize("weak", [*((seed,) for seed in WEAK), WEAK[:2], WEAK])
+    def test_it_leaves_an_anchor_where_it_was(
+        self,
+        scorer: SeedStrengthScorer,
+        anchor: tuple[tuple[SeedType, str], ...],
+        weak: tuple[tuple[SeedType, str], ...],
+    ) -> None:
+        alone = [sd(t, v, f"a{n}") for n, (t, v) in enumerate(anchor)]
+        extra = [sd(t, v, f"w{n}") for n, (t, v) in enumerate(weak)]
+
+        result = scorer.score(alone + extra)
+
+        assert not result.opens_intelligence_mode
+        assert result.score == scorer.score(alone).score
+        assert any(
+            repr(weak[0][1]) in r and "corroborates no one" in r for r in result.reasons
+        )
+        assert not any("independent" in r for r in result.reasons)
+
+    def test_weak_seeds_never_open_a_gate_two_others_left_closed(
+        self, scorer: SeedStrengthScorer
+    ) -> None:
+        closed = [
+            sd(SeedType.USERNAME, "xyzqrs", "1"),
+            sd(SeedType.FULL_NAME, "Erkan Şahin", "2"),
+        ]
+        weak = [sd(t, v, f"w{n}") for n, (t, v) in enumerate(self.WEAK)]
+
+        before = scorer.score(closed)
+        after = scorer.score([*closed, *weak])
+
+        assert not before.opens_intelligence_mode
+        assert after.score == before.score
+
+    @pytest.mark.parametrize(
+        ("handle", "seed_type", "value"),
+        [
+            ("cyb3rkan", SeedType.EMAIL, "erkan1987@gmail.com"),
+            ("cyb3rkan", SeedType.EMAIL, "erkan@acme.example"),
+            ("cyb3rkan", SeedType.DOMAIN, "erkan.example"),
+            # A short handle is weak, but it still names an account.
+            ("erk", SeedType.EMAIL, "erkan1987@gmail.com"),
+        ],
+    )
+    def test_a_handle_and_a_distinctive_seed_open_the_gate(
+        self, scorer: SeedStrengthScorer, handle: str, seed_type: SeedType, value: str
+    ) -> None:
+        seeds = [sd(SeedType.USERNAME, handle, "1"), sd(seed_type, value, "2")]
+
+        assert scorer.score(seeds).opens_intelligence_mode
+        assert scorer.score([*seeds, sd(SeedType.CITY, "Elazığ", "3")]).opens_intelligence_mode
 
 
 class TestAnchorRequirement:
