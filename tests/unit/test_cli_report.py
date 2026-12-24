@@ -18,6 +18,7 @@ from typer.testing import CliRunner
 from osint_profiler.cli.main import app
 from osint_profiler.core.models import (
     Confidence,
+    CritiqueRecord,
     Entity,
     Evidence,
     EvidenceType,
@@ -343,3 +344,47 @@ class TestSourceProvenance:
         assert "Source provenance" not in output
         # The caveat is not part of the source list and must survive it.
         assert _CAVEAT_FRAGMENT in output
+
+
+class TestTheCriticsReview:
+    """What a model concluded is not in the report, but what was wrong with it
+    is, with the reason."""
+
+    @staticmethod
+    def _review(investigation_id: str, database: Path, *critiques: CritiqueRecord) -> str:
+        store = SQLiteStore(database)
+        found = store.get_investigation(investigation_id)
+        assert found is not None
+        found.critiques = list(critiques)
+        found.critic = "1 defect(s) in 2 claim(s)"
+        store.save_investigation(found)
+        return flat(runner.invoke(app, ["report", "-i", investigation_id]).output)
+
+    def test_a_faulted_claim_is_printed_with_the_reason(
+        self, investigation_id: str, isolated_database: Path
+    ) -> None:
+        output = self._review(
+            investigation_id,
+            isolated_database,
+            CritiqueRecord(
+                inference_id="i1",
+                claim="An engineer [red]with\x1b projects",
+                defect="unsupported",
+                reason="no cited evidence for: projects",
+            ),
+        )
+
+        assert "Critic review" in output
+        assert "An engineer [red]with projects" in output
+        assert "[unsupported] no cited evidence for: projects" in output
+        assert "1 defect(s) in 2 claim(s)" in output
+
+    def test_a_clean_review_and_no_review_read_differently(
+        self, investigation_id: str, isolated_database: Path
+    ) -> None:
+        before = flat(runner.invoke(app, ["report", "-i", investigation_id]).output)
+        after = self._review(investigation_id, isolated_database)
+
+        assert "No critic review is stored" in before
+        assert "No critic review is stored" not in after
+        assert "No claim was faulted" in after

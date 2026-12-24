@@ -10,11 +10,14 @@ from __future__ import annotations
 import math
 import sqlite3
 import sys
+from collections.abc import Sequence
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 
 from osint_profiler.config import get_settings
+from osint_profiler.core.models import CritiqueRecord
 from osint_profiler.core.storage.sqlite import SQLiteStore, StorageError
 
 
@@ -40,6 +43,18 @@ def make_console(*, stderr: bool = False) -> Console:
 
 
 _errors = make_console(stderr=True)
+
+
+def plain(value: object) -> str:
+    """Untrusted text, unable to format or control the terminal."""
+    return escape("".join(ch if ch.isprintable() else " " for ch in str(value)))
+
+
+def print_critiques(console: Console, critiques: Sequence[CritiqueRecord]) -> None:
+    """Each faulted claim, with what is wrong with it."""
+    for item in critiques:
+        console.print(f"  • {plain(item.claim)}")
+        console.print(f"    [yellow]{plain(f'[{item.defect}] {item.reason}')}[/yellow]")
 
 
 def cost_ceiling(value: float | None) -> float | None:

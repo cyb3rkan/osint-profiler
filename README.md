@@ -157,6 +157,11 @@ osint-profiler investigate --agent --resume <INVESTIGATION_ID> --approve <LEAD_I
 Approving a lead allows that one lookup. It does not make the lead a seed, count
 towards the gate, or say the account is the subject's.
 
+A critic then reads each claim against the evidence it cites. It never removes one.
+It marks it and names the part nothing supports, such as `no cited evidence for:
+open-source projects`, or says that the model gave no reason. `report` and `export`
+show these too.
+
 The cost ceiling covers a run and everything that resumes it. A resume uses the
 ceiling in force now: `OSINT_MAX_COST`, or the lower `--max-cost` the run was
 started with. Once it is spent, the case stays paused until you pass a higher

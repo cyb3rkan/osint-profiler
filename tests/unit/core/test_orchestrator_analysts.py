@@ -288,6 +288,34 @@ class TestTheCriticIsShownClaimsAsData:
         assert f"[claim] {hostile}" in review.render_evidence()
 
 
+class TestTheReviewIsKeptWithTheCase:
+    async def test_a_pipeline_run_records_what_lacks_support(self) -> None:
+        claim = "An engineer who writes security tools"
+
+        class Overreaching(MockAIProvider):
+            async def analyze(self, request: AIRequest) -> AIResult:
+                cited = (request.evidence[0].id,)
+                self.responses = {
+                    "critic": [AIFinding(claim, cited, 0.9, reasoning_summary="security tools")]
+                }
+                self.default_findings = [finding(claim, cited)]
+                return await super().analyze(request)
+
+        service = ai_service(Overreaching())
+        target = investigation()
+
+        await InvestigationOrchestrator(
+            context_for(target, collectors=collectors_producing()),
+            analyst=EvidenceAnalyst(ai=service),
+            critic=Critic(ai=service),
+        ).run(target)
+
+        (kept,) = target.critiques
+        assert kept.claim == claim
+        assert kept.reason == "no cited evidence for: security tools"
+        assert claim in [inference.claim for inference in target.inferences]
+
+
 def finding(text: str, evidence_ids: tuple[str, ...]) -> AIFinding:
     return AIFinding(
         finding=text,

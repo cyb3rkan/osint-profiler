@@ -28,7 +28,7 @@ from osint_profiler.core.providers.ai.conversation import (
 )
 from osint_profiler.core.providers.ai.mock import MockAIProvider
 from osint_profiler.core.storage.sqlite import SQLiteStore
-from tests.unit._agent_run import fetched, serve, stubbed_github
+from tests.unit._agent_run import Overreaching, fetched, serve, stubbed_github
 from tests.unit.test_cli_investigate import _investigation, _seed, flat
 
 runner = CliRunner()
@@ -174,6 +174,16 @@ class TestARun:
         session = SQLiteStore(database).agent_sessions.get(strong)
         assert session is not None
         assert session.runs[0].tokens == 2 * 120 + 150
+
+    def test_an_unsupported_claim_is_shown_with_the_part_that_lacks_support(
+        self, monkeypatch: pytest.MonkeyPatch, strong: str
+    ) -> None:
+        monkeypatch.setattr(agent_session, "build_provider", lambda name: Overreaching())
+        reason = f"no cited evidence for: {Overreaching.PART}"
+
+        assert reason in flat(start(strong).output)
+        for command in ("report", "export"):
+            assert reason in flat(runner.invoke(app, [command, "-i", strong]).output), command
 
     def test_markup_and_control_characters_from_a_source_are_printed_as_text(
         self, monkeypatch: pytest.MonkeyPatch, strong: str

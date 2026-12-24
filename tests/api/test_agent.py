@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from osint_profiler.api import create_app
 from osint_profiler.core.investigation import agent_session
 from osint_profiler.core.storage.sqlite import SQLiteStore
-from tests.unit._agent_run import fetched, stubbed_github
+from tests.unit._agent_run import Overreaching, fetched, stubbed_github
 
 pytestmark = pytest.mark.integration
 
@@ -87,6 +87,19 @@ class TestARun:
         assert cited["value"]
         assert session["status"] == "paused"
         assert fetched(github) == {"erkanx99"}
+
+    def test_a_faulted_claim_carries_the_part_that_lacks_support(
+        self, client: TestClient, case: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(agent_session, "build_provider", lambda name: Overreaching())
+
+        (run,) = start(client, case)["runs"]
+
+        (critique,) = run["critiques"]
+        assert critique.endswith(f": no cited evidence for: {Overreaching.PART}")
+        assert len(run["findings"]) == 1, "marked, not removed"
+        (exported,) = client.get(f"{case}/export").json()["critic"]["critiques"]
+        assert exported["reason"] == f"no cited evidence for: {Overreaching.PART}"
 
     def test_a_lead_shows_what_proposed_it_and_what_approving_allows(
         self, client: TestClient, case: str

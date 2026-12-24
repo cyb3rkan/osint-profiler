@@ -306,6 +306,7 @@ class AgentInvestigationOrchestrator:
         critic = await self._critic(budget).review(
             conclude.inferences, investigation.evidence
         )
+        critic.record_on(investigation)
         self._settle(investigation, outcome, leads)
 
         concluded = bool(outcome.steps) and any(

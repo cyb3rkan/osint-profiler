@@ -28,6 +28,7 @@ import pytest
 
 from osint_profiler.core.models import (
     Confidence,
+    CritiqueRecord,
     Entity,
     Evidence,
     EvidenceType,
@@ -474,3 +475,36 @@ def test_every_policy_produces_a_serialisable_document(
     )
 
     assert json.loads(json.dumps(payload))["masking"]["policy"] == policy.value
+
+
+class TestTheCriticsReview:
+    @pytest.mark.parametrize("policy", list(MaskPolicy))
+    def test_it_is_exported_and_its_text_is_withheld_when_masking(
+        self, policy: MaskPolicy
+    ) -> None:
+        target = investigation()
+        target.critic = "1 defect(s) in 1 claim(s)"
+        target.critiques = [
+            CritiqueRecord(
+                inference_id="i1",
+                claim="Reachable at ada@example.org",
+                defect="unsupported",
+                reason="no cited evidence for: ada@example.org",
+            )
+        ]
+        dashboard = build_dashboard(target, evidence=[], entities=[], relations=[])
+
+        document = export_investigation(
+            dashboard, evidence=[], entities=[], relations=[], options=ExportOptions(policy=policy)
+        )
+
+        section = document["critic"]
+        assert section["review"] == "1 defect(s) in 1 claim(s)"
+        (entry,) = section["critiques"]
+        assert (entry["inference_id"], entry["defect"]) == ("i1", "unsupported")
+        if policy is MaskPolicy.NONE:
+            assert entry["reason"] == "no cited evidence for: ada@example.org"
+        else:
+            assert entry["claim"] == entry["reason"] == MASK_MARKER
+            assert "ada@example.org" not in json.dumps(document)
+            assert any("critic" in item for item in document["masking"]["applied"])
