@@ -21,7 +21,7 @@ from rich.panel import Panel
 from rich.table import Table
 
 from osint_profiler.cli import agent as agent_cli
-from osint_profiler.cli._context import make_console, open_store
+from osint_profiler.cli._context import cost_ceiling, make_console, open_store
 from osint_profiler.config import get_settings
 from osint_profiler.core.analysts.critic import Critic
 from osint_profiler.core.analysts.evidence import EvidenceAnalyst
@@ -83,7 +83,7 @@ def investigate(
         None, "--until", help="Stop after this phase rather than running them all."
     ),
     max_cost: float | None = typer.Option(
-        None, "--max-cost", help="Cost ceiling in USD for this run."
+        None, "--max-cost", help="Cost ceiling in USD for this run.", callback=cost_ceiling
     ),
     collector: list[str] | None = typer.Option(
         None,

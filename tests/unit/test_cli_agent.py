@@ -458,6 +458,19 @@ class TestLimits:
         assert result.exit_code == 2
         assert "budget exhausted" in flat(result.output)
 
+    @pytest.mark.parametrize("cost", ["nan", "inf", "-inf", "-1"])
+    @pytest.mark.parametrize(
+        "command", [["investigate", "--agent"], ["investigate"], ["budget", "show"]]
+    )
+    def test_a_ceiling_must_be_a_real_amount(
+        self, strong: str, github: respx.MockRouter, command: list[str], cost: str
+    ) -> None:
+        result = runner.invoke(app, [*command, "-i", strong, "--max-cost", cost])
+
+        assert result.exit_code == 2
+        assert "0 or more" in flat(result.output.replace("│", ""))
+        assert not github.calls
+
     def test_a_provider_failure_keeps_the_record(
         self, monkeypatch: pytest.MonkeyPatch, strong: str, database: Path
     ) -> None:

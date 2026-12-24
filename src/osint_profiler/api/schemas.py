@@ -92,7 +92,7 @@ class StartAgent(BaseModel):
     provider: AgentProvider
     max_rounds: int = Field(default=8, ge=1, le=50)
     #: Lowers the configured ceiling. A higher figure is refused.
-    max_cost: float | None = Field(default=None, gt=0)
+    max_cost: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
 
 class ResumeAgent(BaseModel):

@@ -16,7 +16,7 @@ import typer
 from rich.panel import Panel
 from rich.table import Table
 
-from osint_profiler.cli._context import make_console, open_store
+from osint_profiler.cli._context import cost_ceiling, make_console, open_store
 from osint_profiler.config import get_settings
 from osint_profiler.core.budget.engine import BudgetEngine
 from osint_profiler.core.budget.model import BudgetReport, Resource, ResourceStatus
@@ -50,7 +50,10 @@ def show(
         ..., "--investigation", "-i", help="Investigation to report on."
     ),
     max_cost: float | None = typer.Option(
-        None, "--max-cost", help="Cost ceiling in USD to plan against."
+        None,
+        "--max-cost",
+        help="Cost ceiling in USD to plan against.",
+        callback=cost_ceiling,
     ),
 ) -> None:
     """Show an investigation's budget and what it has consumed.
@@ -88,7 +91,7 @@ def plan(
         InvestigationDepth.STANDARD, "--depth", "-d", help="Depth to describe."
     ),
     max_cost: float | None = typer.Option(
-        None, "--max-cost", help="Cost ceiling in USD."
+        None, "--max-cost", help="Cost ceiling in USD.", callback=cost_ceiling
     ),
 ) -> None:
     """Show the ceilings a depth runs under, before starting anything.

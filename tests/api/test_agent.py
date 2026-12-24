@@ -236,6 +236,22 @@ class TestRefusals:
         ).status_code == 422
         assert start(client, case)["runs"][0]["max_cost"] == 0.10
 
+    @pytest.mark.parametrize("cost", ["NaN", "Infinity", "-Infinity", "-1", "1e999"])
+    @pytest.mark.parametrize("rest", ['"provider": "mock"', '"provider": "x"', '"max_rounds": 2'])
+    def test_a_ceiling_must_be_a_real_amount(
+        self, client: TestClient, case: str, github: respx.MockRouter, cost: str, rest: str
+    ) -> None:
+        """JSON has no NaN, but Python's parser reads one."""
+        response = client.post(
+            f"{case}/agent",
+            content=f'{{{rest}, "max_cost": {cost}}}',
+            headers={"Content-Type": "application/json"},
+        )
+
+        assert response.status_code == 422
+        assert "max_cost" in str(response.json()["detail"])
+        assert not github.calls
+
     def test_resuming_and_rejecting_need_a_run_to_have_paused(
         self, client: TestClient, case: str
     ) -> None:

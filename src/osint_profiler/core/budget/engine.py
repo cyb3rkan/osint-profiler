@@ -42,6 +42,7 @@ from osint_profiler.core.budget.model import (
     Resource,
     ResourceStatus,
     Spend,
+    require_amount,
 )
 
 #: Resources shown in a report even when nothing has consumed them. An operator
@@ -95,6 +96,25 @@ class BudgetEngine:
         if expired is not None:
             return expired
 
+        cost = (
+            estimated_cost
+            if estimated_cost is not None
+            else self.prices.cost_of(resource, units)
+        )
+        try:
+            require_amount(units, "units")
+            require_amount(cost, "cost")
+        except ValueError:
+            # Work whose size is unknown cannot be shown to fit under anything.
+            return BudgetDecision(
+                outcome=BudgetOutcome.COST_EXCEEDED,
+                reason=(
+                    f"the estimate for this {_label(resource)} request is not an amount: "
+                    f"{_number(units)} unit(s), ${cost}"
+                ),
+                resource=resource,
+            )
+
         limit = self.limits.limit_for(resource)
         used = self._used(resource)
 
@@ -109,12 +129,6 @@ class BudgetEngine:
                 resource=resource,
                 remaining=max(0.0, limit - used),
             )
-
-        cost = (
-            estimated_cost
-            if estimated_cost is not None
-            else self.prices.cost_of(resource, units)
-        )
 
         if self.limits.max_cost is not None and self.spend.cost + cost > self.limits.max_cost:
             return BudgetDecision(
@@ -172,11 +186,16 @@ class BudgetEngine:
         `cost` overrides the configured price when the provider reported what
         it actually charged — a real charge is better evidence than our
         multiplication of an estimate.
+
+        Raises ValueError for a figure that is not an amount, and leaves the
+        total as it was: once added, a NaN would switch the ceiling off.
         """
         if from_cache:
             return
 
         actual = cost if cost is not None else self.prices.cost_of(resource, units)
+        require_amount(units, "units")
+        require_amount(actual, "cost")
         self.spend.add(resource, units, actual)
 
     def refuse(self) -> None:
