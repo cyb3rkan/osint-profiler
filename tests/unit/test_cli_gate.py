@@ -65,6 +65,12 @@ class TestGateCheck:
 
         result = runner.invoke(app, ["gate", "check", "--investigation", investigation_id])
 
+        assert result.exit_code == 2, "a handle and a name are not two independent seeds"
+        assert "corroborates no one" in " ".join(result.output.split())
+
+        _add(investigation_id, "email", "erkan@example.org")
+        result = runner.invoke(app, ["gate", "check", "--investigation", investigation_id])
+
         assert result.exit_code == 0
         assert "STRONG" in result.output
         assert "AVAILABLE" in result.output
@@ -76,7 +82,7 @@ class TestGateCheck:
         result = runner.invoke(app, ["gate", "check", "--investigation", investigation_id])
 
         assert "Why" in result.output
-        assert "common name" in result.output
+        assert "full name, which other people can share" in " ".join(result.output.split())
 
     def test_missing_seeds_are_suggested(self, investigation_id: str) -> None:
         _add(investigation_id, "full_name", "Mehmet Yılmaz")

@@ -2,7 +2,7 @@
 
 This is the gate that decides whether an investigation may proceed past
 identity resolution. It exists because the alternative — starting a broad
-automated search from a common name — profiles the wrong people.
+automated search from a name — profiles the wrong people.
 
 The scoring rule that matters: strength comes from *distinctiveness*, not from
 the number of seeds supplied. Ten weak seeds do not add up to an identity, and
@@ -47,9 +47,9 @@ ANCHOR_TYPES: frozenset[SeedType] = frozenset(
 )
 
 #: What a seed that is no identifier itself must reach to corroborate another.
-#: A city (0.1), a lone first name (0.15) or a name made only of very common
-#: parts (0.2) fits too many people to say that a handle belongs to the right
-#: one. A school or employer (0.25) or a less common name (0.3) can.
+#: A city (0.1), a first name (0.15) or a full name (0.2) can be true of someone
+#: else, so none says that a handle belongs to the right person. A school or
+#: employer (0.25) can.
 MIN_CORROBORATION = 0.25
 
 #: Seeds worth suggesting when the set is too weak, in the order we ask for them.
@@ -179,7 +179,7 @@ class SeedStrengthScorer:
         weak = [c for signal in signals if not _corroborates(signal) for c in signal]
         if weak and len(signals) > 1:
             reasons.append(
-                f"{', '.join(repr(c.value) for c in weak)} fits too many people, "
+                f"{', '.join(repr(c.value) for c in weak)} could describe someone else, "
                 "so it corroborates no one."
             )
 

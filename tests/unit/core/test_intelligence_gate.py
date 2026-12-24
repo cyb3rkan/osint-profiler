@@ -28,7 +28,7 @@ WEAK_SEEDS = [sd(SeedType.FULL_NAME, "Mehmet Yılmaz", "1")]
 STRONG_SEEDS = [
     sd(SeedType.FULL_NAME, "Erkan Şahin", "1"),
     sd(SeedType.USERNAME, "erkansahin", "2"),
-    sd(SeedType.PUBLIC_SOCIAL_PROFILE, "https://github.com/erkansahin", "3"),
+    sd(SeedType.EMAIL, "erkan@example.org", "3"),
 ]
 
 

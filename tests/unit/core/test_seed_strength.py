@@ -29,7 +29,7 @@ def scorer() -> SeedStrengthScorer:
 
 
 class TestPromptExamples:
-    """The two worked examples from the project specification."""
+    """The worked examples from the project specification, as the gate reads them."""
 
     def test_name_alone_is_insufficient(self, scorer: SeedStrengthScorer) -> None:
         result = scorer.score([sd(SeedType.FULL_NAME, "Erkan Şahin")])
@@ -37,27 +37,24 @@ class TestPromptExamples:
         assert result.strength is SeedStrengthLevel.INSUFFICIENT_SEED
         assert not result.opens_intelligence_mode
 
-    def test_name_city_username_profile_is_strong(self, scorer: SeedStrengthScorer) -> None:
-        result = scorer.score(
-            [
-                sd(SeedType.FULL_NAME, "Erkan Şahin", "1"),
-                sd(SeedType.CITY, "Elazığ", "2"),
-                sd(SeedType.USERNAME, "erkansahin", "3"),
-                sd(SeedType.PUBLIC_SOCIAL_PROFILE, "https://github.com/erkansahin", "4"),
-            ]
-        )
+    def test_name_city_username_profile_needs_one_more_seed(
+        self, scorer: SeedStrengthScorer
+    ) -> None:
+        """The specification calls this strong. A live run showed that nothing
+        in it says whose handle it is."""
+        seeds = [
+            sd(SeedType.FULL_NAME, "Erkan Şahin", "1"),
+            sd(SeedType.CITY, "Elazığ", "2"),
+            sd(SeedType.USERNAME, "erkansahin", "3"),
+            sd(SeedType.PUBLIC_SOCIAL_PROFILE, "https://github.com/erkansahin", "4"),
+        ]
 
-        assert result.strength is SeedStrengthLevel.STRONG
-        assert result.opens_intelligence_mode
+        assert not scorer.score(seeds).opens_intelligence_mode
+        seeds.append(sd(SeedType.EMAIL, "erkan1987@gmail.com", "5"))
+        assert scorer.score(seeds).opens_intelligence_mode
 
 
 class TestDistinctivenessDominatesCount:
-    def test_common_name_scores_below_rare_name(self, scorer: SeedStrengthScorer) -> None:
-        common = scorer.score([sd(SeedType.FULL_NAME, "Mehmet Yılmaz")])
-        rare = scorer.score([sd(SeedType.FULL_NAME, "Bartholomew Featherstonehaugh")])
-
-        assert common.score < rare.score
-
     def test_short_handle_scores_below_distinctive_handle(
         self, scorer: SeedStrengthScorer
     ) -> None:
@@ -167,18 +164,21 @@ class TestOneHandleIsOneSignal:
         [
             (SeedType.EMAIL, "erkan@example.org"),
             (SeedType.DOMAIN, "erkan.example"),
-            (SeedType.FULL_NAME, "Erkan Şahin"),
             (SeedType.SCHOOL, "Fırat Üniversitesi"),
+            (SeedType.COMPANY, "ACME"),
         ],
     )
+    @pytest.mark.parametrize("name", [None, "Erkan Şahin"])
     def test_a_second_kind_of_signal_still_opens_it(
-        self, scorer: SeedStrengthScorer, seed_type: SeedType, value: str
+        self, scorer: SeedStrengthScorer, seed_type: SeedType, value: str, name: str | None
     ) -> None:
+        named = [sd(SeedType.FULL_NAME, name, "4")] if name else []
         result = scorer.score(
             [
                 sd(SeedType.USERNAME, "cyb3rkan", "1"),
                 sd(SeedType.PUBLIC_SOCIAL_PROFILE, "https://github.com/cyb3rkan", "2"),
                 sd(seed_type, value, "3"),
+                *named,
             ]
         )
 
@@ -230,8 +230,9 @@ class TestAWeakSeedCorroboratesNothing:
         (SeedType.COUNTRY, "Türkiye"),
         (SeedType.CITY, "Ankara"),
         (SeedType.FULL_NAME, "Erkan"),
-        # A name whose every part is very common, and a picture nobody has read.
         (SeedType.FULL_NAME, "Mehmet Yılmaz"),
+        (SeedType.FULL_NAME, "Işılay Nur Çöpçü"),
+        # A picture nobody has read.
         (SeedType.IMAGE, "photo.jpg"),
     )
 
@@ -268,7 +269,7 @@ class TestAWeakSeedCorroboratesNothing:
     ) -> None:
         closed = [
             sd(SeedType.USERNAME, "xyzqrs", "1"),
-            sd(SeedType.FULL_NAME, "Erkan Şahin", "2"),
+            sd(SeedType.SCHOOL, "Fırat Üniversitesi", "2"),
         ]
         weak = [sd(t, v, f"w{n}") for n, (t, v) in enumerate(self.WEAK)]
 
@@ -297,67 +298,58 @@ class TestAWeakSeedCorroboratesNothing:
         assert scorer.score([*seeds, sd(SeedType.CITY, "Elazığ", "3")]).opens_intelligence_mode
 
 
-class TestHowCommonANameIs:
-    """Judged against a short list, so both what it knows and what it does not
-    know are pinned here."""
+class TestAFullNameCorroboratesNothing:
+    """Found live: "Erkan Şahin" was said to be shared by many people, then
+    counted as an independent seed and opened the gate at 0.97."""
 
+    NAMES = (
+        "Erkan Şahin",
+        "Mehmet Yılmaz",
+        "İBRAHİM YILDIRIM",
+        "John Smith",
+        # Rare or long, it still does not say whose handle it is.
+        "Satılmış Çöpçü",
+        "Işılay Nur Çöpçü",
+        "Bartholomew Montgomery Featherstonehaugh",
+    )
+
+    @pytest.mark.parametrize("name", NAMES)
     @pytest.mark.parametrize(
-        "name",
+        "handle",
         [
-            "Mehmet Yılmaz",
-            "Mehmet Ali Yılmaz",
-            "MEHMET YILMAZ",
-            "mehmet yılmaz",
-            # `str.lower()` turns İ into two characters and I into the wrong one.
-            "İbrahim Yıldırım",
-            "İBRAHİM YILDIRIM",
-            "İSMAİL KILIÇ",
-            "ibrahim çelik",
-            "AYŞE ŞAHİN",
-            # Typed without a Turkish keyboard.
-            "Mehmet Yilmaz",
-            "IBRAHIM YILDIRIM",
-            "Ayse Sahin",
-            "OMER OZTURK",
+            ((SeedType.USERNAME, "cyb3rkan"),),
+            ((SeedType.USERNAME, "a.very_long-handle99"),),
+            ((SeedType.KNOWN_ALIAS, "cyb3rkan"),),
+            ((SeedType.PUBLIC_SOCIAL_PROFILE, "https://github.com/cyb3rkan"),),
+            (
+                (SeedType.USERNAME, "cyb3rkan"),
+                (SeedType.PUBLIC_SOCIAL_PROFILE, "https://github.com/cyb3rkan"),
+            ),
         ],
     )
-    @pytest.mark.parametrize("normalized", [True, False])
-    def test_a_very_common_name_and_a_handle_stay_closed(
-        self, scorer: SeedStrengthScorer, name: str, normalized: bool
+    def test_a_handle_and_a_name_stay_closed(
+        self, scorer: SeedStrengthScorer, handle: tuple[tuple[SeedType, str], ...], name: str
     ) -> None:
-        value = normalize_seed(SeedType.FULL_NAME, name) if normalized else name
-        seeds = [
-            sd(SeedType.USERNAME, "cyb3rkan", "1"),
-            sd(SeedType.PUBLIC_SOCIAL_PROFILE, "https://github.com/cyb3rkan", "2"),
-            sd(SeedType.FULL_NAME, value, "3"),
-        ]
-
-        assert assess(SeedType.FULL_NAME, value).value == 0.2
-        assert not scorer.score(seeds).opens_intelligence_mode
-
-    @pytest.mark.parametrize(
-        ("name", "expected"),
-        [
-            ("Erkan Şahin", 0.3),
-            ("IŞIK YILDIZ", 0.3),
-            ("Satılmış Çöpçü", 0.6),
-            ("IŞILAY ÇÖPÇÜ", 0.6),
-            ("Işılay Nur Çöpçü", 0.75),
-            # Common, but not on the list: taken for uncommon.
-            ("John Smith", 0.6),
-        ],
-    )
-    def test_any_other_name_counts(
-        self, scorer: SeedStrengthScorer, name: str, expected: float
-    ) -> None:
+        seeds = [sd(t, v, f"h{n}") for n, (t, v) in enumerate(handle)]
         value = normalize_seed(SeedType.FULL_NAME, name)
-        seeds = [
-            sd(SeedType.PUBLIC_SOCIAL_PROFILE, "https://github.com/cyb3rkan", "1"),
-            sd(SeedType.FULL_NAME, value, "2"),
-        ]
 
-        assert assess(SeedType.FULL_NAME, value).value == expected
-        assert scorer.score(seeds).opens_intelligence_mode
+        result = scorer.score([*seeds, sd(SeedType.FULL_NAME, value, "n")])
+
+        assert not result.opens_intelligence_mode
+        assert result.score == scorer.score(seeds).score
+        assert any(repr(value) in r and "corroborates no one" in r for r in result.reasons)
+
+    def test_several_names_are_no_better_than_one(self, scorer: SeedStrengthScorer) -> None:
+        names = [sd(SeedType.FULL_NAME, name, name) for name in self.NAMES]
+
+        result = scorer.score([sd(SeedType.USERNAME, "cyb3rkan", "h"), *names])
+
+        assert not result.opens_intelligence_mode
+
+    def test_every_full_name_scores_the_same(self) -> None:
+        """No list of common names can say that one is rare enough to count."""
+        assert {assess(SeedType.FULL_NAME, name).value for name in self.NAMES} == {0.2}
+        assert assess(SeedType.FULL_NAME, "Erkan").value < 0.2
 
 
 class TestWhatWouldOpenIt:
@@ -503,7 +495,7 @@ class TestThresholdInjection:
         ]
 
         assert not SeedStrengthScorer().score(seeds).opens_intelligence_mode
-        lenient = SeedStrengthScorer(strong_threshold=0.3)
+        lenient = SeedStrengthScorer(strong_threshold=0.25, insufficient_threshold=0.1)
         assert lenient.score(seeds).opens_intelligence_mode
 
     def test_ceiling_is_independent_of_the_threshold(self) -> None:
@@ -521,7 +513,7 @@ class TestThresholdInjection:
 
     def test_strict_threshold_closes_the_gate(self) -> None:
         seeds = [
-            sd(SeedType.FULL_NAME, "Erkan Şahin", "1"),
+            sd(SeedType.SCHOOL, "Example University", "1"),
             sd(SeedType.USERNAME, "erkansahin", "2"),
         ]
 
