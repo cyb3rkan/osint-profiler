@@ -176,6 +176,17 @@ class TestSeedsAndTheGate:
 
         assert response.status_code == 422
 
+    def test_a_placeholder_is_refused_and_not_stored(
+        self, client: TestClient, investigation_id: str
+    ) -> None:
+        path = f"/investigations/{investigation_id}/seeds"
+
+        response = client.post(path, json={"seed_type": "city", "value": "<şehrin>"})
+
+        assert response.status_code == 422
+        assert "placeholder" in response.json()["detail"]
+        assert client.get(path).json() == []
+
     def test_an_unknown_seed_type_is_refused(
         self, client: TestClient, investigation_id: str
     ) -> None:

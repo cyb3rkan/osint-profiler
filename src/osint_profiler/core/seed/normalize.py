@@ -36,6 +36,11 @@ _USERNAME_RE = re.compile(r"^[\w.\-]{1,64}$", re.UNICODE)
 #: data:) is refused outright — those are not public web resources.
 _ALLOWED_URL_SCHEMES = frozenset({"http", "https"})
 
+#: A value copied from an example and never filled in: `<...>` anywhere, or
+#: nothing but `{...}` or `${...}`. HTML has closing tags and is not one. Words
+#: such as "city" are not looked for, because any of them could be a real name.
+_PLACEHOLDER_RE = re.compile(r"^(?!.*</).*<[^<>]+>|^\$?\{[^{}]+\}$|^\{\{[^{}]+\}\}$")
+
 #: Turkish dotted/dotless i pairs. Python's str.lower()/upper() apply the
 #: invariant Unicode mapping, which mangles these.
 _TR_LOWER = str.maketrans({"I": "ı", "İ": "i"})
@@ -89,6 +94,12 @@ def normalize_seed(seed_type: SeedType, value: str) -> str:
     if len(cleaned) > MAX_SEED_LENGTH:
         raise SeedValidationError(
             f"Seed value exceeds {MAX_SEED_LENGTH} characters"
+        )
+
+    if _PLACEHOLDER_RE.search(cleaned):
+        raise SeedValidationError(
+            f"{cleaned!r} still contains a placeholder; replace it, brackets "
+            "included, with the real value"
         )
 
     handler = _NORMALIZERS.get(seed_type, _normalize_freeform)
