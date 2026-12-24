@@ -68,6 +68,8 @@ osint-profiler seed add -i <INVESTIGATION_ID> -t username -v "adalovelace99"
 # 4. Check whether those seeds are distinctive enough to search on.
 osint-profiler gate check -i <INVESTIGATION_ID>
 
+#    A city, a first name or a very common full name does not count (see below).
+
 # 5. Run the pipeline.
 osint-profiler investigate -i <INVESTIGATION_ID>
 
@@ -81,6 +83,22 @@ osint-profiler privacy delete -i <INVESTIGATION_ID> --purge
 ```
 
 `osint-profiler --help` lists all command groups.
+
+### When a full name is too common
+
+A handle plus a full name opens the gate only if the name says something about
+who the handle belongs to. Each part of the name is looked up in a short built-in
+list of very common Turkish given names and surnames
+(`COMMON_TURKISH_NAME_PARTS`), ignoring case and Turkish marks, so `İBRAHİM`,
+`İbrahim` and `Ibrahim` are the same.
+
+- **Every part is on the list** (Mehmet Yılmaz): it does not count. The gate stays
+  closed and `gate check` names the seeds that would open it, such as an email
+  address or a domain.
+- **At least half are** (Erkan Şahin): it counts for a little.
+- **Fewer, or none**: it counts as an uncommon name. This includes common names the list
+  does not know, such as John Smith. The list is small and Turkish only, so check
+  such a name yourself before you rely on the gate.
 
 ## Web Interface
 

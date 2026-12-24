@@ -75,6 +75,14 @@ class TestSeedAdd:
         assert result.exit_code == 1
         assert "Seed rejected" in result.output
 
+    def test_a_placeholder_is_refused_and_not_stored(self, investigation_id: str) -> None:
+        result = _add(investigation_id, "city", "<şehrin>")
+        listed = runner.invoke(app, ["seed", "list", "--investigation", investigation_id])
+
+        assert result.exit_code == 1
+        assert "'<şehrin>' still contains a placeholder" in " ".join(result.output.split())
+        assert "No seeds yet" in listed.output
+
     def test_duplicate_is_rejected(self, investigation_id: str) -> None:
         _add(investigation_id, "username", "erkan")
         result = _add(investigation_id, "username", "ERKAN")
