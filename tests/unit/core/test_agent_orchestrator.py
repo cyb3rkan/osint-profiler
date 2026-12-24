@@ -44,6 +44,7 @@ from osint_profiler.core.providers.ai.base import (
     EVIDENCE_CLOSE,
     EVIDENCE_OPEN,
     AIFinding,
+    AIGenerationError,
     AIRequest,
     AIResponseError,
     AIResult,
@@ -347,6 +348,23 @@ class TestStopping:
 
         again, _, _ = await run(http, look(), cite_first, target=target)
         assert again.stop is AgentStop.COMPLETED
+
+    async def test_a_failed_generation_is_retried_and_said(self, http):
+        class Stumbling(Model):
+            async def converse(self, request: ConverseRequest) -> ConverseResponse:
+                if not request.failed_attempts and len(self.conversations) == 1:
+                    raise AIGenerationError("the model's output could not be parsed")
+                return await super().converse(request)
+
+        budget = BudgetEngine(BudgetLimits(max_ai_tokens=100_000))
+        result, target, _ = await run(
+            http, model=Stumbling(look(), cite_first), budget=budget
+        )
+
+        assert result.stop is AgentStop.COMPLETED
+        assert target.status is InvestigationStatus.COMPLETED
+        assert any("1 failed generation" in note for note in result.notes)
+        assert sum(r.tokens for r in result.rounds) > result.usage.total
 
     async def test_no_provider_leaves_the_investigation_as_it_was(self, http):
         target = case()

@@ -309,11 +309,17 @@ class AgentInvestigationOrchestrator:
         self._settle(investigation, outcome, leads)
 
         notes = [f"{len(leads.items)} lead(s) await the operator"] if leads.items else []
+        if outcome.failed_generations:
+            notes.append(
+                f"{outcome.failed_generations} failed generation(s), each charged at "
+                "the estimate for a full call"
+            )
 
         return AgentInvestigationResult(
             stop=outcome.stop,
             steps=outcome.steps,
             error=outcome.error,
+            failed_generations=outcome.failed_generations,
             rounds=tuple(observer.rounds),
             summary=conclude.summary,
             inferences=tuple(conclude.inferences),

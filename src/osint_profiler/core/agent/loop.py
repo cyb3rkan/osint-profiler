@@ -24,13 +24,15 @@ from __future__ import annotations
 import asyncio
 from collections import Counter
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
 from osint_profiler.core.agent.tools import Tool
 from osint_profiler.core.budget.engine import BudgetEngine
 from osint_profiler.core.budget.model import Resource
 from osint_profiler.core.providers.ai.base import (
+    MAX_GENERATION_RETRIES,
+    AIGenerationError,
     AIProvider,
     AIProviderError,
     AIProviderUnavailableError,
@@ -122,6 +124,9 @@ class AgentRunResult:
     stop: AgentStop
     steps: tuple[AgentStep, ...]
     error: str = ""
+    #: Model calls whose output the vendor could not use. Charged to the budget
+    #: at an estimate, and in neither `usage` nor `cost`, which are reported.
+    failed_generations: int = 0
 
     @property
     def completed(self) -> bool:
@@ -194,8 +199,12 @@ class AgentLoop:
         reminded = False
         unreported = f"the model ended its turn without calling {reporter}; nothing was reported"
 
+        failures = 0
+
         def finish(stop: AgentStop, error: str = "") -> AgentRunResult:
-            return AgentRunResult(stop=stop, steps=tuple(steps), error=error)
+            return AgentRunResult(
+                stop=stop, steps=tuple(steps), error=error, failed_generations=failures
+            )
 
         for index in range(1, self.max_steps + 1):
             request = ConverseRequest(
@@ -211,7 +220,19 @@ class AgentLoop:
             if refusal:
                 return finish(AgentStop.BUDGET_EXHAUSTED, refusal)
             try:
-                response = await self.provider.converse(request)
+                while True:
+                    try:
+                        response = await self.provider.converse(request)
+                        break
+                    except AIGenerationError as exc:
+                        failures += 1
+                        self._charge_failure(request)
+                        if request.failed_attempts >= MAX_GENERATION_RETRIES:
+                            raise
+                        request = replace(request, failed_attempts=request.failed_attempts + 1)
+                        refusal = self._refusal(request)
+                        if refusal:
+                            return finish(AgentStop.FAILED, f"{exc}; not retried: {refusal}")
             except AIProviderUnavailableError as exc:
                 return finish(AgentStop.UNAVAILABLE, str(exc))
             except AIProviderError as exc:
@@ -289,6 +310,15 @@ class AgentLoop:
             return ""
         self.budget.refuse()
         return decision.reason
+
+    def _charge_failure(self, request: ConverseRequest) -> None:
+        """Charge a failed generation at its full estimate: nobody states its usage."""
+        if self.budget is not None:
+            self.budget.record(
+                Resource.AI_TOKENS,
+                request.estimated_tokens(),
+                cost=self.provider.estimated_converse_cost(request) or None,
+            )
 
     async def _execute(self, call: ToolCall, calls_made: Counter[str]) -> ToolOutput:
         """Run one call. Always returns an output: every call needs an answer."""

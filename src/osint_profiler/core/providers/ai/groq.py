@@ -29,6 +29,7 @@ from osint_profiler.core.providers.ai.anthropic import (
     SYSTEM_PREAMBLE,
 )
 from osint_profiler.core.providers.ai.base import (
+    AIGenerationError,
     AIProvider,
     AIProviderUnavailableError,
     AIRequest,
@@ -73,6 +74,19 @@ REASONING_HEADROOM_TOKENS = 1_000
 #: per-minute quota clears within one. A daily one does not.
 MAX_RETRIES = 2
 MAX_RETRY_WAIT_SECONDS = 60.0
+
+#: Added to the temperature for each failed generation of the same request. At
+#: 0 an identical request tends to fail identically. Groq's docs advise changing
+#: the temperature on a retry and staying within 0.0-0.5 for tool calls, and from
+#: 0 the only way is up: two retries reach 0.4.
+RETRY_TEMPERATURE_STEP = 0.2
+
+#: `error.code` values that mean the model's own output was unusable. The docs
+#: describe the `failed_generation` field and not these, which are what the API
+#: is seen to send. Either is enough.
+FAILED_GENERATION_CODES = frozenset(
+    {"tool_use_failed", "json_validate_failed", "output_parse_failed"}
+)
 
 #: Vendor finish reasons in neutral terms. Anything absent is `OTHER`.
 FINISH_REASONS = {
@@ -132,7 +146,7 @@ class GroqProvider(AIProvider):
                     messages=[{"role": "user", "content": request.render_evidence()}],
                     tools=(tool,),
                     max_output_tokens=request.max_output_tokens + REASONING_HEADROOM_TOKENS,
-                    temperature=request.temperature,
+                    temperature=_temperature(request.temperature, request.failed_attempts),
                 ),
                 # The model reports through the tool or not at all.
                 "tool_choice": {"type": "function", "function": {"name": tool.name}},
@@ -167,7 +181,7 @@ class GroqProvider(AIProvider):
                 messages=[m for turn in request.turns for m in _messages(turn)],
                 tools=request.tools,
                 max_output_tokens=request.max_output_tokens,
-                temperature=0.0,
+                temperature=_temperature(0.0, request.failed_attempts),
             )
         )
         message, finish = _choice(body)
@@ -249,8 +263,9 @@ class GroqProvider(AIProvider):
     async def _post(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Send one request, waiting out a short rate limit.
 
-        Only a 429 is retried. It was refused before any work was done, so
-        nothing is billed twice, which a timeout could not promise.
+        Only a 429 is retried here. It was refused before any work was done,
+        so nothing is billed twice, which a timeout could not promise. A failed
+        generation was work, and goes to the caller as `AIGenerationError`.
         """
         reason = self.unavailable_reason()
         if reason:
@@ -286,6 +301,11 @@ class GroqProvider(AIProvider):
         status = response.status_code
         if status != httpx.codes.OK:
             error = body.get("error") if isinstance(body, dict) else None
+            if status == httpx.codes.BAD_REQUEST and _generation_failed(error):
+                # Fixed words. The vendor's message can quote the output.
+                raise AIGenerationError(
+                    "the model's output could not be parsed by the Groq API (HTTP 400)"
+                )
             detail = error.get("message") if isinstance(error, dict) else None
             # Hidden before the cut, which could otherwise leave half of it.
             said = flatten(str(detail or "no reason given").replace(self.api_key, "[key]"), 300)
@@ -298,6 +318,18 @@ class GroqProvider(AIProvider):
         if not isinstance(body, dict):
             raise AIResponseError("the Groq API returned a body that is not a JSON object")
         return body
+
+
+def _generation_failed(error: Any) -> bool:
+    """Whether an error is about what the model wrote, not what it was sent."""
+    return isinstance(error, dict) and (
+        error.get("failed_generation") is not None
+        or error.get("code") in FAILED_GENERATION_CODES
+    )
+
+
+def _temperature(base: float, failed_attempts: int) -> float:
+    return round(base + RETRY_TEMPERATURE_STEP * failed_attempts, 2)
 
 
 def _retry_after(response: httpx.Response) -> float | None:
