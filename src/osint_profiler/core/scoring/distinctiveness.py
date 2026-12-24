@@ -1,9 +1,8 @@
 """How much a single seed value narrows down who the target is.
 
 The guiding rule of this phase is that seed *count* is not seed *strength*.
-"Mehmet Yılmaz" and "Bartholomew Featherstonehaugh" are both one full name,
-but the first identifies roughly nobody and the second identifies almost
-exactly one person.
+A handle and an address at an employer point at one account each. A city, or a
+full name, fits other people too, however many of them are supplied.
 
 Scores are deliberately coarse (a handful of bands, not a continuous model)
 because they must stay explainable: every score returned here comes with the
@@ -17,47 +16,12 @@ import re
 from dataclasses import dataclass
 
 from osint_profiler.core.models import SeedType
-from osint_profiler.core.seed.normalize import turkish_lower
 
 #: Handles at or below this length are shared by countless accounts.
 SHORT_HANDLE_LENGTH = 4
 
 #: Handles at or above this length are almost always personal.
 DISTINCTIVE_HANDLE_LENGTH = 10
-
-#: Very common Turkish given and family names. This list is intentionally
-#: small and illustrative — it demonstrates the mechanism without pretending
-#: to be a census. A real deployment should supply a fuller frequency list.
-#:
-#: A name that is not here is taken for uncommon. That is the unsafe side: a
-#: common name this list has never heard of still corroborates a handle.
-COMMON_TURKISH_NAME_PARTS: frozenset[str] = frozenset(
-    {
-        "mehmet", "mustafa", "ahmet", "ali", "hüseyin", "hasan", "ibrahim",
-        "ismail", "osman", "yusuf", "murat", "ömer", "emre", "fatma", "ayşe",
-        "emine", "hatice", "zeynep", "elif", "meryem", "şerife",
-        "yılmaz", "kaya", "demir", "şahin", "çelik", "yıldız", "yıldırım",
-        "öztürk", "aydın", "özdemir", "arslan", "doğan", "kılıç", "aslan",
-        "çetin", "kara", "koç", "kurt", "özkan", "şimşek",
-    }
-)
-
-#: Turkish letters and what they become without a Turkish keyboard.
-_TO_ASCII = str.maketrans("çğıöşü", "cgiosu")
-
-
-def _fold(part: str) -> str:
-    """One spelling for `İBRAHİM`, `İbrahim` and `IBRAHIM`.
-
-    `str.lower()` is not enough: it turns İ into an i and a stray dot, and I
-    into an i where Turkish has ı. Dropping the marks afterwards also catches
-    names typed without them, so a common name cannot pass as a rare one by
-    being misspelled.
-    """
-    return turkish_lower(part).translate(_TO_ASCII)
-
-
-_COMMON_NAME_PARTS = frozenset(_fold(part) for part in COMMON_TURKISH_NAME_PARTS)
 
 #: Free email hosts tell us nothing about employer or affiliation.
 FREEMAIL_HOSTS: frozenset[str] = frozenset(
@@ -104,33 +68,18 @@ def assess(seed_type: SeedType, value: str) -> Distinctiveness:
 
 
 def _assess_full_name(value: str) -> Distinctiveness:
-    """Score a name by how common its parts are and how many parts it has.
+    """A name says who is meant, not whose the other seeds are.
 
-    Every part on the list: 0.2, too common to corroborate anything. Half or
-    more: 0.3. Fewer, or none: 0.6, or 0.75 with three parts.
+    Every full name scores the same, below what it takes to corroborate. How
+    rare one is cannot be judged here: a list of common names takes each one it
+    has never heard of for uncommon.
     """
     parts = value.split()
     if not parts:
         return Distinctiveness(0.0, "empty name")
-
-    common = sum(1 for part in parts if _fold(part) in _COMMON_NAME_PARTS)
-    common_ratio = common / len(parts)
-
     if len(parts) == 1:
         return Distinctiveness(0.15, "a single name element identifies very many people")
-
-    if common_ratio == 1.0:
-        return Distinctiveness(
-            0.2, f"every part of {value!r} is a very common name"
-        )
-    if common_ratio >= 0.5:
-        return Distinctiveness(
-            0.3,
-            f"{value!r} contains a very common name part, so many people share it",
-        )
-    if len(parts) >= 3:
-        return Distinctiveness(0.75, f"{value!r} is an uncommon multi-part name")
-    return Distinctiveness(0.6, f"{value!r} is not a common name combination")
+    return Distinctiveness(0.2, f"{value!r} is a full name, which other people can share")
 
 
 def _assess_username(value: str) -> Distinctiveness:

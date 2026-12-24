@@ -64,11 +64,12 @@ osint-profiler investigation create --engagement <ENGAGEMENT_ID> --title "Case"
 # 3. Seeds are what you start from. Strength matters more than count.
 osint-profiler seed add -i <INVESTIGATION_ID> -t full_name -v "Ada Lovelace"
 osint-profiler seed add -i <INVESTIGATION_ID> -t username -v "adalovelace99"
+osint-profiler seed add -i <INVESTIGATION_ID> -t email -v "ada@example.org"
 
 # 4. Check whether those seeds are distinctive enough to search on.
 osint-profiler gate check -i <INVESTIGATION_ID>
 
-#    A city, a first name or a very common full name does not count (see below).
+#    A name or a city does not count towards that (see below).
 
 # 5. Run the pipeline.
 osint-profiler investigate -i <INVESTIGATION_ID>
@@ -84,21 +85,20 @@ osint-profiler privacy delete -i <INVESTIGATION_ID> --purge
 
 `osint-profiler --help` lists all command groups.
 
-### When a full name is too common
+### What opens the gate
 
-A handle plus a full name opens the gate only if the name says something about
-who the handle belongs to. Each part of the name is looked up in a short built-in
-list of very common Turkish given names and surnames
-(`COMMON_TURKISH_NAME_PARTS`), ignoring case and Turkish marks, so `İBRAHİM`,
-`İbrahim` and `Ibrahim` are the same.
+The gate asks for two independent seeds, at least one of them an identifier such as
+a username, an email address or a domain. The second has to say something about whose
+the first one is.
 
-- **Every part is on the list** (Mehmet Yılmaz): it does not count. The gate stays
-  closed and `gate check` names the seeds that would open it, such as an email
-  address or a domain.
-- **At least half are** (Erkan Şahin): it counts for a little.
-- **Fewer, or none**: it counts as an uncommon name. This includes common names the list
-  does not know, such as John Smith. The list is small and Turkish only, so check
-  such a name yourself before you rely on the gate.
+- **A name does not**, however rare it looks. A handle plus any full name stays closed,
+  and so does an email address or a domain plus a name. Add the name anyway: it tells
+  the run who is meant. A city, a country or an image does not count either.
+- **An email address, a domain, a school or an employer can.** For a short or plain
+  handle a school or employer may not be enough.
+- **A username and the profile URL it appears in are one seed**, not two.
+
+`gate check` prints the reasons, and which seeds would help.
 
 ## Web Interface
 
@@ -156,6 +156,11 @@ osint-profiler investigate --agent --resume <INVESTIGATION_ID> --approve <LEAD_I
 
 Approving a lead allows that one lookup. It does not make the lead a seed, count
 towards the gate, or say the account is the subject's.
+
+A critic then reads each claim against the evidence it cites. It never removes one.
+It marks it and names the part nothing supports, such as `no cited evidence for:
+open-source projects`, or says that the model gave no reason. `report` and `export`
+show these too.
 
 The cost ceiling covers a run and everything that resumes it. A resume uses the
 ceiling in force now: `OSINT_MAX_COST`, or the lower `--max-cost` the run was
@@ -230,8 +235,8 @@ Known limitations, stated because the platform's own rule is not to overstate:
 - Deep mode is a single pass; adaptive re-expansion is not implemented.
 - `Engagement.retention_policy` is a declared field with no automatic
   enforcement — deletion is manual, via `privacy delete`.
-- Common-name frequency data is illustrative, not a census. Seed distinctiveness
-  scoring is coarser than a real deployment would want.
+- Seed distinctiveness is scored in a few coarse bands by seed type. Except for
+  usernames, it does not look at how rare a value is.
 - On Windows, piping a command into a reader that closes early (`| head`) can
   return a non-zero exit code from Rich's broken-pipe handling. The output and
   any stored data are correct and complete; only the exit status is affected.

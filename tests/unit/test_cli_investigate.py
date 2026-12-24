@@ -193,6 +193,32 @@ class TestRoster:
         assert len(lines) <= _MAX_DETAIL_LINES
         assert any(line.startswith("not run:") for line in lines)
 
+    def test_a_faulted_claim_is_printed_with_the_reason(
+        self, strong: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from osint_profiler.cli import investigate
+        from osint_profiler.core.models import CritiqueRecord, Investigation
+        from osint_profiler.core.orchestrator.model import Phase, PhaseResult, RunResult
+
+        async def run(store: object, found: Investigation, **_: object) -> RunResult:
+            found.critiques = [
+                CritiqueRecord(
+                    inference_id="i",
+                    claim="Builds [tools]",
+                    defect="unsupported",
+                    reason="no cited evidence for: tools",
+                )
+            ]
+            phase = PhaseResult(phase=Phase.ANALYSIS, notes=["[unsupported] a note"])
+            return RunResult(investigation_id=found.id, phases=[phase])
+
+        monkeypatch.setattr(investigate, "_run", run)
+
+        output = flat(runner.invoke(app, ["investigate", "-i", strong]).output)
+
+        assert "[unsupported] a note" in output
+        assert "Builds [tools] [unsupported] no cited evidence for: tools" in output
+
     def test_a_skip_reason_still_leads_the_detail_column(self) -> None:
         """Why a phase could not run at all outranks everything else in it."""
         from osint_profiler.cli.investigate import _detail_lines

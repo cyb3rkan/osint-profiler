@@ -21,7 +21,13 @@ from rich.panel import Panel
 from rich.table import Table
 
 from osint_profiler.cli import agent as agent_cli
-from osint_profiler.cli._context import cost_ceiling, make_console, open_store
+from osint_profiler.cli._context import (
+    cost_ceiling,
+    make_console,
+    open_store,
+    plain,
+    print_critiques,
+)
 from osint_profiler.config import get_settings
 from osint_profiler.core.analysts.critic import Critic
 from osint_profiler.core.analysts.evidence import EvidenceAnalyst
@@ -212,6 +218,9 @@ def investigate(
     store.save_investigation(found)
 
     _print_phases(result)
+    if found.critiques and any(p.phase is Phase.ANALYSIS for p in result.phases):
+        console.print("\n[bold]Critic[/bold]")
+        print_critiques(console, found.critiques)
     _print_budget(result.budget)
     _print_summary(result)
 
@@ -421,7 +430,8 @@ def _print_phases(result: RunResult) -> None:
         table.add_row(
             phase.phase.value,
             f"[{style}]{phase.describe().split(': ', 1)[-1]}[/{style}]",
-            "\n".join(_detail_lines(phase)) or "—",
+            # Notes quote claims and pages, and begin with labels in brackets.
+            "\n".join(plain(line) for line in _detail_lines(phase)) or "—",
         )
 
     console.print(table)

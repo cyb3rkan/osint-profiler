@@ -303,6 +303,16 @@ class StateTransition(DomainModel):
     reason: str = ""
 
 
+class CritiqueRecord(DomainModel):
+    """One defect the critic found in an inference. The inference stays."""
+
+    inference_id: str
+    claim: str
+    defect: str
+    #: What is wrong with the claim. For an unsupported one, which part.
+    reason: str
+
+
 class Investigation(DomainModel):
     """An investigation workflow state container."""
 
@@ -319,4 +329,7 @@ class Investigation(DomainModel):
     entities: list[Entity] = Field(default_factory=list)
     relations: list[Relation] = Field(default_factory=list)
     inferences: list[Inference] = Field(default_factory=list)
+    critiques: list[CritiqueRecord] = Field(default_factory=list)
+    #: The latest review in one line. Empty when none was recorded.
+    critic: str = ""
     findings: list[Finding] = Field(default_factory=list)

@@ -984,6 +984,7 @@ class InvestigationOrchestrator:
         report = await self.critic.review(
             list(investigation.inferences), list(investigation.evidence)
         )
+        report.record_on(investigation)
 
         if report.is_clean and not report.model_unavailable:
             result.notes.append(

@@ -2,7 +2,7 @@
 
 This is the gate that decides whether an investigation may proceed past
 identity resolution. It exists because the alternative — starting a broad
-automated search from a common name — profiles the wrong people.
+automated search from a name — profiles the wrong people.
 
 The scoring rule that matters: strength comes from *distinctiveness*, not from
 the number of seeds supplied. Ten weak seeds do not add up to an identity, and
@@ -47,29 +47,27 @@ ANCHOR_TYPES: frozenset[SeedType] = frozenset(
 )
 
 #: What a seed that is no identifier itself must reach to corroborate another.
-#: A city (0.1), a lone first name (0.15) or a name made only of very common
-#: parts (0.2) fits too many people to say that a handle belongs to the right
-#: one. A school or employer (0.25) or a less common name (0.3) can.
+#: A city (0.1), a first name (0.15) or a full name (0.2) can be true of someone
+#: else, so none says that a handle belongs to the right person. A school or
+#: employer (0.25) can.
 MIN_CORROBORATION = 0.25
 
-#: Seeds worth suggesting when the set is too weak, in the order we ask for them.
-SUGGESTED_TYPES: tuple[SeedType, ...] = (
-    SeedType.USERNAME,
-    SeedType.PUBLIC_SOCIAL_PROFILE,
-    SeedType.EMAIL,
-    SeedType.DOMAIN,
-    SeedType.FULL_NAME,
-    SeedType.CITY,
-)
+#: Handles standing for the plainest a username can be: one of ordinary length,
+#: and one short enough to belong to many accounts.
+_PLAIN_HANDLE = "a" * (distinctiveness.SHORT_HANDLE_LENGTH + 1)
+_SHORT_HANDLE = "a" * distinctiveness.SHORT_HANDLE_LENGTH
 
-#: The lowest score a seed of each type can get. Used to say which ones would
-#: open a closed gate, whatever their value turns out to be.
-_LEAST_DISTINCTIVE: dict[SeedType, float] = {
-    SeedType.USERNAME: 0.15,
-    SeedType.EMAIL: 0.65,
-    SeedType.DOMAIN: 0.8,
-    SeedType.SCHOOL: 0.25,
-    SeedType.COMPANY: 0.25,
+#: Seeds that may be worth suggesting, in the order we ask for them, each with
+#: the least distinctive values it can have. Which ones are suggested is decided
+#: by scoring these, so a suggestion holds whatever the operator's own value is.
+#: `{handle}` is the handle already supplied: a profile is most likely its own.
+_CANDIDATES: dict[SeedType, tuple[str, ...]] = {
+    SeedType.USERNAME: (_PLAIN_HANDLE,),
+    SeedType.PUBLIC_SOCIAL_PROFILE: ("https://github.com/{handle}", "https://a.example/a"),
+    SeedType.EMAIL: ("a@gmail.com",),
+    SeedType.DOMAIN: ("a.example",),
+    SeedType.SCHOOL: ("a",),
+    SeedType.COMPANY: ("a",),
 }
 
 
@@ -132,46 +130,21 @@ class SeedStrengthScorer:
 
     def score(self, seeds: list[Seed]) -> SeedStrengthResult:
         """Evaluate a seed set and decide whether it opens intelligence mode."""
-        if not seeds:
-            return SeedStrengthResult(
-                strength=SeedStrengthLevel.INSUFFICIENT_SEED,
-                score=0.0,
-                identity_confidence=0.0,
-                missing_useful_seeds=[t.value for t in SUGGESTED_TYPES[:4]],
-                reasons=["No seeds supplied."],
-            )
-
-        contributions: list[SeedContribution] = []
-        for seed in seeds:
-            assessed = distinctiveness.assess(seed.seed_type, seed.value)
-            contributions.append(
-                SeedContribution(
-                    seed_id=seed.id,
-                    seed_type=seed.seed_type,
-                    value=seed.value,
-                    distinctiveness=assessed.value,
-                    reason=assessed.reason,
-                )
-            )
-
+        contributions = [_contribution(seed.seed_type, seed.value, seed.id) for seed in seeds]
         signals = _independent_signals(contributions)
         corroborating = [signal for signal in signals if _corroborates(signal)]
-        bonus = distinctiveness.corroboration_bonus(len(corroborating))
-        # Weak signals stay out of the sum too. Small as each is, enough of
-        # them would carry a closed set over the threshold.
-        values = [
-            max(c.distinctiveness for c in signal) for signal in corroborating or signals
-        ]
-        raw_score = min(1.0, distinctiveness.combine(values) + bonus)
 
         present_types = {seed.seed_type for seed in seeds}
         has_anchor = bool(present_types & ANCHOR_TYPES)
 
         reasons: list[str] = []
-        strongest = max(contributions, key=lambda c: c.distinctiveness)
-        reasons.append(f"Strongest signal: {strongest.reason}.")
+        if contributions:
+            strongest = max(contributions, key=lambda c: c.distinctiveness)
+            reasons.append(f"Strongest signal: {strongest.reason}.")
+        else:
+            reasons.append("No seeds supplied.")
 
-        if bonus > 0:
+        if len(corroborating) > 1:
             reasons.append(
                 f"{len(corroborating)} independent seeds corroborate each other."
             )
@@ -179,7 +152,7 @@ class SeedStrengthScorer:
         weak = [c for signal in signals if not _corroborates(signal) for c in signal]
         if weak and len(signals) > 1:
             reasons.append(
-                f"{', '.join(repr(c.value) for c in weak)} fits too many people, "
+                f"{', '.join(repr(c.value) for c in weak)} could describe someone else, "
                 "so it corroborates no one."
             )
 
@@ -188,13 +161,6 @@ class SeedStrengthScorer:
                 named = ", ".join(repr(c.value) for c in signal)
                 reasons.append(f"{named} carry the same handle, so they count once.")
 
-        score = raw_score
-
-        if len(corroborating) <= 1:
-            # One seed is a lead, not a confirmed identity. However specific a
-            # single handle looks, nothing corroborates that it belongs to the
-            # person named in the engagement — so it cannot open the gate.
-            score = min(score, UNCONFIRMABLE_CEILING)
         if len(corroborating) == 1 or len(signals) == 1:
             reasons.append(
                 f"Only one seed {'supplied' if len(contributions) == 1 else 'counts'}; "
@@ -202,35 +168,18 @@ class SeedStrengthScorer:
                 "to the intended person."
             )
 
-        if not has_anchor:
-            # Context without an anchor describes a group. Cap the score below
-            # the gate so no amount of city/school/employer detail can open
-            # intelligence mode by itself.
-            score = min(score, UNCONFIRMABLE_CEILING)
+        if contributions and not has_anchor:
             reasons.append(
                 "No anchoring seed (username, email, domain or profile URL); "
                 "the seed set describes a group rather than a person."
             )
 
+        score = _measure(contributions)
         strength = self._classify(score)
-        missing = [t.value for t in SUGGESTED_TYPES if t not in present_types]
+        missing, notes = self._suggest(contributions, score)
+        reasons.extend(notes)
 
-        if weak and corroborating and has_anchor and strength is not SeedStrengthLevel.STRONG:
-            has_handle = any(_handle_of(c) for c in contributions)
-            would_open = [
-                t.value
-                for t, least in _LEAST_DISTINCTIVE.items()
-                if t not in present_types
-                and not (t is SeedType.USERNAME and has_handle)
-                and distinctiveness.combine([*values, least])
-                + distinctiveness.corroboration_bonus(len(values) + 1)
-                >= self.strong_threshold
-            ]
-            if would_open:
-                missing = would_open
-                reasons.append(f"Any one of these would open the gate: {', '.join(would_open)}.")
-
-        if strength is SeedStrengthLevel.INSUFFICIENT_SEED:
+        if contributions and strength is SeedStrengthLevel.INSUFFICIENT_SEED:
             reasons.append(
                 "Seed set is too generic to single out one person; "
                 "add a more specific identifier."
@@ -245,6 +194,49 @@ class SeedStrengthScorer:
             contributions=contributions,
         )
 
+    def _suggest(
+        self, contributions: list[SeedContribution], score: float
+    ) -> tuple[list[str], list[str]]:
+        """The seed types that would raise `score`, and what to say about them.
+
+        Each is found by adding it and scoring again. When some would open a
+        closed gate, only those are named.
+        """
+        present = {c.seed_type for c in contributions}
+        handle = next(filter(None, map(_handle_of, contributions)), None)
+
+        def least_with(seed_type: SeedType, values: tuple[str, ...]) -> float:
+            return min(
+                _measure([*contributions, _contribution(seed_type, value)]) for value in values
+            )
+
+        helpful: list[str] = []
+        opening: list[str] = []
+        notes: list[str] = []
+        for seed_type, values in _CANDIDATES.items():
+            # The username of a profile already supplied says nothing new.
+            if seed_type in present or (seed_type is SeedType.USERNAME and handle):
+                continue
+            filled = tuple(v.format(handle=handle or _PLAIN_HANDLE) for v in values)
+            reached = least_with(seed_type, filled)
+            if round(reached, 2) <= round(score, 2):
+                continue
+            helpful.append(seed_type.value)
+            if seed_type is SeedType.USERNAME:
+                shortest = least_with(seed_type, (_SHORT_HANDLE,))
+                if round(shortest, 2) <= round(score, 2):
+                    notes.append(
+                        f"A username of {distinctiveness.SHORT_HANDLE_LENGTH} characters "
+                        "or fewer would not help."
+                    )
+                reached = min(reached, shortest)
+            if reached >= self.strong_threshold:
+                opening.append(seed_type.value)
+
+        if opening and score < self.strong_threshold:
+            return opening, [f"Any one of these would open the gate: {', '.join(opening)}."]
+        return helpful, notes
+
     def _classify(self, score: float) -> SeedStrengthLevel:
         """Map a score onto a gate decision."""
         if score >= self.strong_threshold:
@@ -252,6 +244,36 @@ class SeedStrengthScorer:
         if score >= self.insufficient_threshold:
             return SeedStrengthLevel.MODERATE
         return SeedStrengthLevel.INSUFFICIENT_SEED
+
+
+def _contribution(seed_type: SeedType, value: str, seed_id: str = "") -> SeedContribution:
+    assessed = distinctiveness.assess(seed_type, value)
+    return SeedContribution(
+        seed_id=seed_id,
+        seed_type=seed_type,
+        value=value,
+        distinctiveness=assessed.value,
+        reason=assessed.reason,
+    )
+
+
+def _measure(contributions: list[SeedContribution]) -> float:
+    """The score of a seed set, before rounding."""
+    signals = _independent_signals(contributions)
+    corroborating = [signal for signal in signals if _corroborates(signal)]
+    # Weak signals stay out of the sum too. Small as each is, enough of them
+    # would carry a closed set over the threshold.
+    values = [max(c.distinctiveness for c in signal) for signal in corroborating or signals]
+    bonus = distinctiveness.corroboration_bonus(len(corroborating))
+    score = min(1.0, distinctiveness.combine(values) + bonus)
+
+    # One seed is a lead, not a confirmed identity: however specific a handle
+    # looks, nothing says it belongs to the person named in the engagement. And
+    # context without an anchor describes a group, however much of it there is.
+    has_anchor = any(c.seed_type in ANCHOR_TYPES for c in contributions)
+    if len(corroborating) <= 1 or not has_anchor:
+        score = min(score, UNCONFIRMABLE_CEILING)
+    return score
 
 
 def _independent_signals(

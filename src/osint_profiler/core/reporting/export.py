@@ -37,6 +37,7 @@ from osint_profiler.core.contradiction.model import Claim
 from osint_profiler.core.models import Entity, Evidence, Relation
 from osint_profiler.core.reporting.dashboard import Dashboard
 from osint_profiler.core.reporting.masking import (
+    MASK_MARKER,
     MaskingNote,
     MaskPolicy,
     describe,
@@ -106,6 +107,7 @@ def export_investigation(
         "coverage": _coverage_section(dashboard),
         "identity": _identity_section(dashboard),
         "findings": _findings_section(dashboard),
+        "critic": _critic_section(dashboard, opts.policy),
         "exposure": _exposure_section(dashboard),
     }
 
@@ -247,6 +249,33 @@ def _findings_section(dashboard: Dashboard) -> dict[str, Any]:
         "covered_areas": list(gaps.covered_areas),
         "coverage": gaps.coverage,
         "needs_attention": dashboard.needs_attention,
+    }
+
+
+def _critic_section(dashboard: Dashboard, policy: MaskPolicy) -> dict[str, Any]:
+    """What the critic found wrong with claims a model made.
+
+    `review` is empty when no review was recorded, which is not the same as one
+    that found nothing. A claim is free text and may quote a contact detail, so
+    masking withholds it whole.
+    """
+
+    def text(value: str) -> str:
+        return MASK_MARKER if policy.masks_contact else value
+
+    investigation = dashboard.investigation
+    return {
+        "review": investigation.critic,
+        "critiques": [
+            {
+                "inference_id": item.inference_id,
+                "defect": item.defect,
+                "claim": text(item.claim),
+                "claim_kind": "inference",
+                "reason": text(item.reason),
+            }
+            for item in investigation.critiques
+        ],
     }
 
 

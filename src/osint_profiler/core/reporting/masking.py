@@ -109,7 +109,11 @@ def describe(policy: MaskPolicy) -> MaskingNote:
     if policy is MaskPolicy.NONE:
         return MaskingNote(policy=policy, applied=())
 
-    applied = ["raw source text dropped", "contact values partially withheld"]
+    applied = [
+        "raw source text dropped",
+        "contact values partially withheld",
+        "claims the critic faulted withheld",
+    ]
     if policy.reduces_urls:
         applied[1] = "contact values withheld"
         applied.append("source URLs reduced to host")

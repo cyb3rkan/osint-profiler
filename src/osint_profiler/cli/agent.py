@@ -11,10 +11,10 @@ import asyncio
 from collections.abc import Sequence
 
 import typer
-from rich.markup import escape
 from rich.panel import Panel
 
 from osint_profiler.cli._context import make_console, open_store
+from osint_profiler.cli._context import plain as _text
 from osint_profiler.core.agent import AgentStop
 from osint_profiler.core.investigation.agent_record import (
     AgentLead,
@@ -84,11 +84,6 @@ def run(
     _print_findings(record, investigation)
     _print_leads(session, investigation)
     _print_outcome(session, record)
-
-
-def _text(value: object) -> str:
-    """Untrusted text, unable to format or control the terminal."""
-    return escape("".join(ch if ch.isprintable() else " " for ch in str(value)))
 
 
 def _print_rounds(record: AgentRunRecord) -> None:

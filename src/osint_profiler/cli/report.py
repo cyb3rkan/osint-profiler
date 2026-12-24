@@ -27,7 +27,7 @@ import typer
 from rich.panel import Panel
 from rich.table import Table
 
-from osint_profiler.cli._context import make_console, open_store
+from osint_profiler.cli._context import make_console, open_store, plain, print_critiques
 from osint_profiler.core.collectors.factory import build_registry
 from osint_profiler.core.exposure.model import Level
 from osint_profiler.core.graph.builder import build_graph
@@ -81,6 +81,7 @@ def show(
     _print_sections(report)
     _print_timeline(report)
     _print_contradictions(report)
+    _print_critic(report)
     _print_gaps(report)
     _print_exposure(report)
     _print_recommendations(report)
@@ -276,6 +277,28 @@ def _print_contradictions(report: IntelligenceReport) -> None:
         # Marked as inference every time. The engine's explanation is reasoning
         # about evidence, never an observation itself (§16).
         console.print(f"  [dim]{conflict.explanation} [inference][/dim]\n")
+
+
+def _print_critic(report: IntelligenceReport) -> None:
+    """What a model claimed and the critic could not stand behind."""
+    _section("Critic review")
+
+    investigation = report.dashboard.investigation
+
+    if not investigation.critic:
+        console.print("[dim]No critic review is stored for this investigation.[/dim]")
+        return
+
+    console.print(f"[dim]Latest review: {plain(investigation.critic)}[/dim]")
+    if not investigation.critiques:
+        console.print("[dim]No claim was faulted.[/dim]")
+        return
+
+    console.print(
+        "[dim]A model made these claims. They are inferences, and none is "
+        "among the findings above.[/dim]\n"
+    )
+    print_critiques(console, investigation.critiques)
 
 
 def _print_gaps(report: IntelligenceReport) -> None:
