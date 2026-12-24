@@ -62,6 +62,16 @@ SUGGESTED_TYPES: tuple[SeedType, ...] = (
     SeedType.CITY,
 )
 
+#: The lowest score a seed of each type can get. Used to say which ones would
+#: open a closed gate, whatever their value turns out to be.
+_LEAST_DISTINCTIVE: dict[SeedType, float] = {
+    SeedType.USERNAME: 0.15,
+    SeedType.EMAIL: 0.65,
+    SeedType.DOMAIN: 0.8,
+    SeedType.SCHOOL: 0.25,
+    SeedType.COMPANY: 0.25,
+}
+
 
 class SeedStrengthLevel(StrEnum):
     """How well the seed set pins down a single person."""
@@ -146,16 +156,13 @@ class SeedStrengthScorer:
 
         signals = _independent_signals(contributions)
         corroborating = [signal for signal in signals if _corroborates(signal)]
+        bonus = distinctiveness.corroboration_bonus(len(corroborating))
         # Weak signals stay out of the sum too. Small as each is, enough of
         # them would carry a closed set over the threshold.
-        combined = distinctiveness.combine(
-            [
-                max(c.distinctiveness for c in signal)
-                for signal in corroborating or signals
-            ]
-        )
-        bonus = distinctiveness.corroboration_bonus(len(corroborating))
-        raw_score = min(1.0, combined + bonus)
+        values = [
+            max(c.distinctiveness for c in signal) for signal in corroborating or signals
+        ]
+        raw_score = min(1.0, distinctiveness.combine(values) + bonus)
 
         present_types = {seed.seed_type for seed in seeds}
         has_anchor = bool(present_types & ANCHOR_TYPES)
@@ -206,6 +213,22 @@ class SeedStrengthScorer:
             )
 
         strength = self._classify(score)
+        missing = [t.value for t in SUGGESTED_TYPES if t not in present_types]
+
+        if weak and corroborating and has_anchor and strength is not SeedStrengthLevel.STRONG:
+            has_handle = any(_handle_of(c) for c in contributions)
+            would_open = [
+                t.value
+                for t, least in _LEAST_DISTINCTIVE.items()
+                if t not in present_types
+                and not (t is SeedType.USERNAME and has_handle)
+                and distinctiveness.combine([*values, least])
+                + distinctiveness.corroboration_bonus(len(values) + 1)
+                >= self.strong_threshold
+            ]
+            if would_open:
+                missing = would_open
+                reasons.append(f"Any one of these would open the gate: {', '.join(would_open)}.")
 
         if strength is SeedStrengthLevel.INSUFFICIENT_SEED:
             reasons.append(
@@ -217,9 +240,7 @@ class SeedStrengthScorer:
             strength=strength,
             score=round(score, 2),
             identity_confidence=round(score, 2),
-            missing_useful_seeds=[
-                t.value for t in SUGGESTED_TYPES if t not in present_types
-            ],
+            missing_useful_seeds=missing,
             reasons=reasons,
             contributions=contributions,
         )

@@ -6,6 +6,8 @@ how many seeds were supplied.
 
 from __future__ import annotations
 
+from typing import ClassVar
+
 import pytest
 
 from osint_profiler.core.models import Seed, SeedType
@@ -14,6 +16,7 @@ from osint_profiler.core.scoring.seed_strength import (
     SeedStrengthLevel,
     SeedStrengthScorer,
 )
+from osint_profiler.core.seed.normalize import normalize_seed
 
 
 def sd(seed_type: SeedType, value: str, seed_id: str = "s") -> Seed:
@@ -292,6 +295,127 @@ class TestAWeakSeedCorroboratesNothing:
 
         assert scorer.score(seeds).opens_intelligence_mode
         assert scorer.score([*seeds, sd(SeedType.CITY, "Elazığ", "3")]).opens_intelligence_mode
+
+
+class TestHowCommonANameIs:
+    """Judged against a short list, so both what it knows and what it does not
+    know are pinned here."""
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "Mehmet Yılmaz",
+            "Mehmet Ali Yılmaz",
+            "MEHMET YILMAZ",
+            "mehmet yılmaz",
+            # `str.lower()` turns İ into two characters and I into the wrong one.
+            "İbrahim Yıldırım",
+            "İBRAHİM YILDIRIM",
+            "İSMAİL KILIÇ",
+            "ibrahim çelik",
+            "AYŞE ŞAHİN",
+            # Typed without a Turkish keyboard.
+            "Mehmet Yilmaz",
+            "IBRAHIM YILDIRIM",
+            "Ayse Sahin",
+            "OMER OZTURK",
+        ],
+    )
+    @pytest.mark.parametrize("normalized", [True, False])
+    def test_a_very_common_name_and_a_handle_stay_closed(
+        self, scorer: SeedStrengthScorer, name: str, normalized: bool
+    ) -> None:
+        value = normalize_seed(SeedType.FULL_NAME, name) if normalized else name
+        seeds = [
+            sd(SeedType.USERNAME, "cyb3rkan", "1"),
+            sd(SeedType.PUBLIC_SOCIAL_PROFILE, "https://github.com/cyb3rkan", "2"),
+            sd(SeedType.FULL_NAME, value, "3"),
+        ]
+
+        assert assess(SeedType.FULL_NAME, value).value == 0.2
+        assert not scorer.score(seeds).opens_intelligence_mode
+
+    @pytest.mark.parametrize(
+        ("name", "expected"),
+        [
+            ("Erkan Şahin", 0.3),
+            ("IŞIK YILDIZ", 0.3),
+            ("Satılmış Çöpçü", 0.6),
+            ("IŞILAY ÇÖPÇÜ", 0.6),
+            ("Işılay Nur Çöpçü", 0.75),
+            # Common, but not on the list: taken for uncommon.
+            ("John Smith", 0.6),
+        ],
+    )
+    def test_any_other_name_counts(
+        self, scorer: SeedStrengthScorer, name: str, expected: float
+    ) -> None:
+        value = normalize_seed(SeedType.FULL_NAME, name)
+        seeds = [
+            sd(SeedType.PUBLIC_SOCIAL_PROFILE, "https://github.com/cyb3rkan", "1"),
+            sd(SeedType.FULL_NAME, value, "2"),
+        ]
+
+        assert assess(SeedType.FULL_NAME, value).value == expected
+        assert scorer.score(seeds).opens_intelligence_mode
+
+
+class TestWhatWouldOpenIt:
+    """A gate held shut by a weak seed names what would open it, and is right."""
+
+    VALUES: ClassVar[dict[str, str]] = {
+        "username": "erk",
+        "email": "someone1987@gmail.com",
+        "domain": "erkan.example",
+        "school": "Fırat Üniversitesi",
+        "company": "ACME",
+    }
+
+    @pytest.mark.parametrize(
+        ("anchor", "expected"),
+        [
+            (
+                (SeedType.PUBLIC_SOCIAL_PROFILE, "https://github.com/cyb3rkan"),
+                ["email", "domain", "school", "company"],
+            ),
+            # Too plain a handle for a school to be enough.
+            ((SeedType.USERNAME, "erkanx99"), ["email", "domain"]),
+            (
+                (SeedType.EMAIL, "erkan@acme.example"),
+                ["username", "domain", "school", "company"],
+            ),
+        ],
+    )
+    @pytest.mark.parametrize(
+        "weak", [(SeedType.FULL_NAME, "Mehmet Yılmaz"), (SeedType.CITY, "Elazığ")]
+    )
+    def test_each_suggestion_opens_the_gate(
+        self,
+        scorer: SeedStrengthScorer,
+        anchor: tuple[SeedType, str],
+        expected: list[str],
+        weak: tuple[SeedType, str],
+    ) -> None:
+        seeds = [sd(*anchor, "1"), sd(*weak, "2")]
+
+        result = scorer.score(seeds)
+
+        assert result.missing_useful_seeds == expected
+        assert f"Any one of these would open the gate: {', '.join(expected)}." in result.reasons
+        for name in expected:
+            added = sd(SeedType(name), self.VALUES[name], "3")
+            assert scorer.score([*seeds, added]).opens_intelligence_mode, name
+
+    def test_an_open_gate_suggests_nothing_to_open_it(self, scorer: SeedStrengthScorer) -> None:
+        result = scorer.score(
+            [
+                sd(SeedType.USERNAME, "cyb3rkan", "1"),
+                sd(SeedType.EMAIL, "erkan@acme.example", "2"),
+                sd(SeedType.CITY, "Elazığ", "3"),
+            ]
+        )
+
+        assert not any("would open" in reason for reason in result.reasons)
 
 
 class TestAnchorRequirement:

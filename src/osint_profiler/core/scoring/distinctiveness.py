@@ -17,6 +17,7 @@ import re
 from dataclasses import dataclass
 
 from osint_profiler.core.models import SeedType
+from osint_profiler.core.seed.normalize import turkish_lower
 
 #: Handles at or below this length are shared by countless accounts.
 SHORT_HANDLE_LENGTH = 4
@@ -27,6 +28,9 @@ DISTINCTIVE_HANDLE_LENGTH = 10
 #: Very common Turkish given and family names. This list is intentionally
 #: small and illustrative — it demonstrates the mechanism without pretending
 #: to be a census. A real deployment should supply a fuller frequency list.
+#:
+#: A name that is not here is taken for uncommon. That is the unsafe side: a
+#: common name this list has never heard of still corroborates a handle.
 COMMON_TURKISH_NAME_PARTS: frozenset[str] = frozenset(
     {
         "mehmet", "mustafa", "ahmet", "ali", "hüseyin", "hasan", "ibrahim",
@@ -37,6 +41,23 @@ COMMON_TURKISH_NAME_PARTS: frozenset[str] = frozenset(
         "çetin", "kara", "koç", "kurt", "özkan", "şimşek",
     }
 )
+
+#: Turkish letters and what they become without a Turkish keyboard.
+_TO_ASCII = str.maketrans("çğıöşü", "cgiosu")
+
+
+def _fold(part: str) -> str:
+    """One spelling for `İBRAHİM`, `İbrahim` and `IBRAHIM`.
+
+    `str.lower()` is not enough: it turns İ into an i and a stray dot, and I
+    into an i where Turkish has ı. Dropping the marks afterwards also catches
+    names typed without them, so a common name cannot pass as a rare one by
+    being misspelled.
+    """
+    return turkish_lower(part).translate(_TO_ASCII)
+
+
+_COMMON_NAME_PARTS = frozenset(_fold(part) for part in COMMON_TURKISH_NAME_PARTS)
 
 #: Free email hosts tell us nothing about employer or affiliation.
 FREEMAIL_HOSTS: frozenset[str] = frozenset(
@@ -83,12 +104,16 @@ def assess(seed_type: SeedType, value: str) -> Distinctiveness:
 
 
 def _assess_full_name(value: str) -> Distinctiveness:
-    """Score a name by how common its parts are and how many parts it has."""
-    parts = [part.lower() for part in value.split()]
+    """Score a name by how common its parts are and how many parts it has.
+
+    Every part on the list: 0.2, too common to corroborate anything. Half or
+    more: 0.3. Fewer, or none: 0.6, or 0.75 with three parts.
+    """
+    parts = value.split()
     if not parts:
         return Distinctiveness(0.0, "empty name")
 
-    common = sum(1 for part in parts if part in COMMON_TURKISH_NAME_PARTS)
+    common = sum(1 for part in parts if _fold(part) in _COMMON_NAME_PARTS)
     common_ratio = common / len(parts)
 
     if len(parts) == 1:
