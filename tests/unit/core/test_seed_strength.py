@@ -6,8 +6,6 @@ how many seeds were supplied.
 
 from __future__ import annotations
 
-from typing import ClassVar
-
 import pytest
 
 from osint_profiler.core.models import Seed, SeedType
@@ -352,62 +350,134 @@ class TestAFullNameCorroboratesNothing:
         assert assess(SeedType.FULL_NAME, "Erkan").value < 0.2
 
 
-class TestWhatWouldOpenIt:
-    """A gate held shut by a weak seed names what would open it, and is right."""
+#: Two seeds of each type a suggestion can name, plain ones included, so that a
+#: suggestion holds for whatever the operator turns out to have.
+SUGGESTED: dict[str, tuple[str, ...]] = {
+    "username": ("adaxy", "ada.lovelace99"),
+    "public_social_profile": ("https://github.com/{handle}", "https://forum.example/u/7"),
+    "email": ("someone1987@gmail.com", "ada@acme.example"),
+    "domain": ("ada.example",),
+    "school": ("Fırat Üniversitesi",),
+    "company": ("ACME",),
+}
 
-    VALUES: ClassVar[dict[str, str]] = {
-        "username": "erk",
-        "email": "someone1987@gmail.com",
-        "domain": "erkan.example",
-        "school": "Fırat Üniversitesi",
-        "company": "ACME",
-    }
+#: Every kind of state the gate can be in: empty, context only, one signal,
+#: signals and weak seeds, open, and open at the top of the scale.
+STATES: dict[str, tuple[tuple[SeedType, str], ...]] = {
+    "empty": (),
+    "name": ((SeedType.FULL_NAME, "Erkan Şahin"),),
+    "first name": ((SeedType.FULL_NAME, "Erkan"),),
+    "city": ((SeedType.CITY, "Elazığ"),),
+    "school": ((SeedType.SCHOOL, "Fırat Üniversitesi"),),
+    "name, city, country": (
+        (SeedType.FULL_NAME, "Erkan Şahin"),
+        (SeedType.CITY, "Elazığ"),
+        (SeedType.COUNTRY, "Türkiye"),
+    ),
+    "name, school, company": (
+        (SeedType.FULL_NAME, "Erkan Şahin"),
+        (SeedType.SCHOOL, "Fırat Üniversitesi"),
+        (SeedType.COMPANY, "ACME"),
+    ),
+    "short handle": ((SeedType.USERNAME, "erk"),),
+    "handle": ((SeedType.USERNAME, "cyb3rkan"),),
+    "strong handle": ((SeedType.USERNAME, "a.very_long-handle99"),),
+    "alias": ((SeedType.KNOWN_ALIAS, "cyb3rkan"),),
+    "profile": ((SeedType.PUBLIC_SOCIAL_PROFILE, "https://github.com/cyb3rkan"),),
+    "website": ((SeedType.WEBSITE, "https://erkan.example/about"),),
+    "email": ((SeedType.EMAIL, "erkan@acme.example"),),
+    "handle, name, city": (
+        (SeedType.USERNAME, "cyb3rkan"),
+        (SeedType.FULL_NAME, "Erkan Şahin"),
+        (SeedType.CITY, "Elazığ"),
+    ),
+    "handle, profile, name": (
+        (SeedType.USERNAME, "cyb3rkan"),
+        (SeedType.PUBLIC_SOCIAL_PROFILE, "https://github.com/cyb3rkan"),
+        (SeedType.FULL_NAME, "Erkan Şahin"),
+    ),
+    "plain handle, school": (
+        (SeedType.USERNAME, "erkan"),
+        (SeedType.SCHOOL, "Fırat Üniversitesi"),
+    ),
+    "open": ((SeedType.USERNAME, "erkan"), (SeedType.EMAIL, "erkan1987@gmail.com")),
+    "open at 1.0": (
+        (SeedType.PUBLIC_SOCIAL_PROFILE, "https://github.com/cyb3rkan"),
+        (SeedType.EMAIL, "erkan@acme.example"),
+        (SeedType.DOMAIN, "erkan.example"),
+    ),
+}
 
-    @pytest.mark.parametrize(
-        ("anchor", "expected"),
-        [
-            (
-                (SeedType.PUBLIC_SOCIAL_PROFILE, "https://github.com/cyb3rkan"),
-                ["email", "domain", "school", "company"],
-            ),
-            # Too plain a handle for a school to be enough.
-            ((SeedType.USERNAME, "erkanx99"), ["email", "domain"]),
-            (
-                (SeedType.EMAIL, "erkan@acme.example"),
-                ["username", "domain", "school", "company"],
-            ),
-        ],
-    )
-    @pytest.mark.parametrize(
-        "weak", [(SeedType.FULL_NAME, "Mehmet Yılmaz"), (SeedType.CITY, "Elazığ")]
-    )
-    def test_each_suggestion_opens_the_gate(
-        self,
-        scorer: SeedStrengthScorer,
-        anchor: tuple[SeedType, str],
-        expected: list[str],
-        weak: tuple[SeedType, str],
+
+def suggested_seeds(name: str, state: tuple[tuple[SeedType, str], ...]) -> list[Seed]:
+    handle = next((v for t, v in state if t in (SeedType.USERNAME, SeedType.KNOWN_ALIAS)), "adaxy")
+    return [sd(SeedType(name), v.format(handle=handle), "new") for v in SUGGESTED[name]]
+
+
+class TestSuggestionsAreTrue:
+    """Every suggestion is added and scored, never compared with a list."""
+
+    @pytest.mark.parametrize("threshold", [0.5, 0.75, 0.95])
+    @pytest.mark.parametrize("state", STATES.values(), ids=STATES)
+    def test_every_suggested_seed_raises_the_score(
+        self, state: tuple[tuple[SeedType, str], ...], threshold: float
     ) -> None:
-        seeds = [sd(*anchor, "1"), sd(*weak, "2")]
+        scorer = SeedStrengthScorer(strong_threshold=threshold)
+        seeds = [sd(t, v, str(n)) for n, (t, v) in enumerate(state)]
 
         result = scorer.score(seeds)
 
-        assert result.missing_useful_seeds == expected
-        assert f"Any one of these would open the gate: {', '.join(expected)}." in result.reasons
-        for name in expected:
-            added = sd(SeedType(name), self.VALUES[name], "3")
-            assert scorer.score([*seeds, added]).opens_intelligence_mode, name
+        for name in result.missing_useful_seeds:
+            for added in suggested_seeds(name, state):
+                assert scorer.score([*seeds, added]).score > result.score, added.value
 
-    def test_an_open_gate_suggests_nothing_to_open_it(self, scorer: SeedStrengthScorer) -> None:
-        result = scorer.score(
-            [
-                sd(SeedType.USERNAME, "cyb3rkan", "1"),
-                sd(SeedType.EMAIL, "erkan@acme.example", "2"),
-                sd(SeedType.CITY, "Elazığ", "3"),
-            ]
-        )
+        promise = "Any one of these would open the gate: "
+        for reason in result.reasons:
+            if reason.startswith(promise):
+                assert not result.opens_intelligence_mode
+                assert reason == f"{promise}{', '.join(result.missing_useful_seeds)}."
+                for name in result.missing_useful_seeds:
+                    for added in suggested_seeds(name, state):
+                        assert scorer.score([*seeds, added]).opens_intelligence_mode, added.value
 
-        assert not any("would open" in reason for reason in result.reasons)
+    @pytest.mark.parametrize("state", STATES.values(), ids=STATES)
+    def test_a_closed_gate_always_has_something_to_suggest(
+        self, scorer: SeedStrengthScorer, state: tuple[tuple[SeedType, str], ...]
+    ) -> None:
+        result = scorer.score([sd(t, v, str(n)) for n, (t, v) in enumerate(state)])
+
+        assert result.opens_intelligence_mode or result.missing_useful_seeds
+        assert not {"city", "country", "full_name", "image"} & set(result.missing_useful_seeds)
+
+    @pytest.mark.parametrize(
+        ("state", "expected"),
+        [
+            ("empty", ["username", "public_social_profile", "email", "domain"]),
+            ("handle", ["email", "domain"]),
+            ("profile", ["email", "domain", "school", "company"]),
+            ("handle, profile, name", ["email", "domain", "school", "company"]),
+            ("email", ["username", "public_social_profile", "domain", "school", "company"]),
+            # Nothing is higher than 1.0.
+            ("open at 1.0", []),
+        ],
+    )
+    def test_what_is_suggested(
+        self, scorer: SeedStrengthScorer, state: str, expected: list[str]
+    ) -> None:
+        result = scorer.score([sd(t, v, str(n)) for n, (t, v) in enumerate(STATES[state])])
+
+        assert result.missing_useful_seeds[: len(expected) or None] == expected
+
+    def test_a_username_that_may_be_too_short_to_help_says_so(
+        self, scorer: SeedStrengthScorer
+    ) -> None:
+        seeds = [sd(SeedType.FULL_NAME, "Erkan Şahin", "1")]
+
+        result = scorer.score(seeds)
+
+        assert "username" in result.missing_useful_seeds
+        assert scorer.score([*seeds, sd(SeedType.USERNAME, "erka", "2")]).score <= result.score
+        assert "A username of 4 characters or fewer would not help." in result.reasons
 
 
 class TestAnchorRequirement:
