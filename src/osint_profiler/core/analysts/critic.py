@@ -19,7 +19,8 @@ an API key has no quality control.
 **One defect genuinely needs a reader.** Whether a claim's text is actually
 supported by what the evidence says is a judgement about meaning, and no rule
 computes it. That is the only thing this asks a model, and it asks it about
-the claims that survived the cheap checks.
+the claims that survived the cheap checks. Each is read against the evidence it
+cites and no other, so claims with different citations go in separate requests.
 
 **What it reads is data (§39).** The claims were written by a model that had
 just read fetched pages, and may be quoting one. They go to the reviewing model
@@ -41,6 +42,7 @@ finding would be a fourth analyst wearing a reviewer's coat.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 
@@ -48,6 +50,7 @@ from osint_profiler.core.models import Evidence, Inference, SourceReliability
 from osint_profiler.core.providers.ai.base import (
     MAX_EVIDENCE_ITEMS,
     MAX_FINDING_LENGTH,
+    AIFinding,
     AIRequest,
 )
 from osint_profiler.core.providers.ai.fencing import fence_safe
@@ -158,8 +161,10 @@ class CriticReport:
     passed: int = 0
     #: Claims the model never saw, because of the ceiling or the budget.
     not_reviewed: int = 0
-    #: Why the model pass did not run, when it did not. Empty when it did, or
-    #: when there was nothing for it to read.
+    #: Claims the model did read.
+    read_by_model: int = 0
+    #: Why the model pass did not run, or stopped early. Empty when it
+    #: finished, or when there was nothing for it to read.
     model_unavailable: str = ""
 
     tokens: int = 0
@@ -183,7 +188,9 @@ class CriticReport:
             return "no claims to review"
 
         line = f"{len(self.critiques)} defect(s) in {self.passed + len(self.critiques)} claim(s)"
-        if self.model_unavailable:
+        if self.model_unavailable and self.read_by_model:
+            line += f", {self.not_reviewed} not read by a model ({self.model_unavailable})"
+        elif self.model_unavailable:
             # Named because a clean deterministic pass is a weaker statement
             # than a clean full one, and the difference must not be silent.
             line += f"; support not read by a model ({self.model_unavailable})"
@@ -240,57 +247,74 @@ class Critic:
                 report.model_unavailable = "no AI provider is configured"
             return
 
-        reviewed = inferences[: self.max_reviewed]
-        cited = _evidence_for(reviewed, by_id)
-        while len(cited) > MAX_EVIDENCE_ITEMS:
-            # Whole claims are left out, not evidence: a claim judged without
-            # some of its sources would be called unsupported.
-            reviewed = reviewed[:-1]
+        requests = _by_citation(inferences[: self.max_reviewed])
+        unread = len(inferences)
+
+        for reviewed in requests:
             cited = _evidence_for(reviewed, by_id)
-        report.not_reviewed = len(inferences) - len(reviewed)
-        if not cited:
-            return
-
-        outcome = await self.ai.analyze(
-            AIRequest(
-                instructions=INSTRUCTIONS,
-                evidence=tuple(cited),
-                claims=tuple(i.claim for i in reviewed),
-                task="critic",
-                max_output_tokens=self.max_output_tokens,
-            )
-        )
-
-        if not outcome.succeeded:
-            report.model_unavailable = outcome.describe()
-            report.not_reviewed += len(reviewed)
-            return
-
-        if outcome.result is not None:
-            report.tokens = outcome.result.usage.total
-            report.cost = outcome.result.cost
-
-        # Keyed on the claim as the model was shown it, which is what it copies.
-        by_claim = {
-            fence_safe(i.claim, MAX_FINDING_LENGTH).lower(): i for i in reviewed
-        }
-
-        for finding in outcome.findings:
-            target = _match(finding.finding, by_claim)
-            if target is None:
-                # A critique naming no claim cannot be acted on, and guessing
-                # which claim it meant would attach a defect to the wrong one.
+            if len(cited) > MAX_EVIDENCE_ITEMS:
+                # Left out whole. Judged without some of its sources, a claim
+                # would be called unsupported.
                 continue
 
-            report.critiques.append(
-                Critique(
-                    inference_id=target.id,
-                    claim=target.claim,
-                    defect=Defect.UNSUPPORTED,
-                    detail=finding.finding,
-                    from_model=True,
+            outcome = await self.ai.analyze(
+                AIRequest(
+                    instructions=INSTRUCTIONS,
+                    evidence=tuple(cited),
+                    claims=tuple(i.claim for i in reviewed),
+                    task="critic",
+                    max_output_tokens=self.max_output_tokens,
                 )
             )
+            if not outcome.succeeded:
+                # The next request would meet the same provider or budget.
+                report.model_unavailable = outcome.describe()
+                break
+
+            unread -= len(reviewed)
+            report.read_by_model += len(reviewed)
+            if outcome.result is not None:
+                report.tokens += outcome.result.usage.total
+                report.cost += outcome.result.cost
+            report.critiques.extend(_critiques(outcome.findings, reviewed))
+
+        report.not_reviewed = unread
+
+
+def _by_citation(inferences: list[Inference]) -> list[list[Inference]]:
+    """Group claims that cite exactly the same evidence, in order.
+
+    Each group is one request, so a claim is read against what it cites and
+    nothing else. Sent together, the evidence behind one claim vouched for a
+    part of another that had cited nothing for it.
+    """
+    groups: dict[frozenset[str], list[Inference]] = {}
+    for inference in inferences:
+        groups.setdefault(frozenset(inference.evidence_ids), []).append(inference)
+    return list(groups.values())
+
+
+def _critiques(findings: Sequence[AIFinding], reviewed: list[Inference]) -> list[Critique]:
+    """The model's findings, each tied to the claim it is about."""
+    # Keyed on the claim as the model was shown it, which is what it copies.
+    by_claim = {fence_safe(i.claim, MAX_FINDING_LENGTH).lower(): i for i in reviewed}
+    found = []
+    for finding in findings:
+        target = _match(finding.finding, by_claim)
+        if target is None:
+            # A critique naming no claim cannot be acted on, and guessing
+            # which claim it meant would attach a defect to the wrong one.
+            continue
+        found.append(
+            Critique(
+                inference_id=target.id,
+                claim=target.claim,
+                defect=Defect.UNSUPPORTED,
+                detail=finding.finding,
+                from_model=True,
+            )
+        )
+    return found
 
 
 def _check(inference: Inference, by_id: dict[str, Evidence]) -> list[Critique]:
