@@ -205,6 +205,17 @@ class TestDecidingOnLeads:
 
         assert [run["max_cost"] for run in resumed["runs"]] == [0.5, 0.5]
 
+    @pytest.mark.parametrize("ceiling", ["0.1", "9"])
+    def test_a_resume_runs_under_the_ceiling_configured_now(
+        self, monkeypatch: pytest.MonkeyPatch, client: TestClient, case: str, ceiling: str
+    ) -> None:
+        start(client, case)
+        monkeypatch.setenv("OSINT_MAX_COST", ceiling)
+
+        resumed = client.post(f"{case}/agent/resume", json={}).json()
+
+        assert [run["max_cost"] for run in resumed["runs"]] == [5.0, float(ceiling)]
+
 
 class TestRefusals:
     @pytest.mark.parametrize("provider", ["anthropic", "groq"])

@@ -10,6 +10,10 @@ approval means.
 `approved` list and nothing else: not a seed, not a change of scope, and the
 resumed run gets the limits the last one had.
 
+**One cost ceiling covers a run and everything that resumes it.** Otherwise
+each approval would hand out the whole sum again. It is read afresh every time:
+the operator's own figure, or the configured one if that is lower by now.
+
 **A cloud provider does not run in strict_local (§7).** The providers refuse
 it themselves. It is asked here first so that the case is not touched.
 """
@@ -83,7 +87,10 @@ class AgentConflictError(AgentSessionError):
 
 @dataclass(frozen=True, slots=True)
 class AgentOptions:
-    """What the operator set. None leaves it to the last run, then the default."""
+    """What the operator set. None leaves it to the last run, then the default.
+
+    A new start does not inherit `max_cost`: it has a ceiling of its own.
+    """
 
     provider: AgentProvider | None = None
     depth: InvestigationDepth | None = None
@@ -136,7 +143,9 @@ async def start_agent(
     store: SQLiteStore, investigation: Investigation, options: AgentOptions
 ) -> AgentSession:
     """Run agent mode on an investigation and store what happened."""
-    return await _run(store, investigation, options, store.agent_sessions.get(investigation.id))
+    return await _run(
+        store, investigation, options, store.agent_sessions.get(investigation.id), resuming=False
+    )
 
 
 async def resume_agent(
@@ -154,7 +163,9 @@ async def resume_agent(
             f"there is no paused agent run to resume; the investigation is "
             f"{investigation.status.value}"
         )
-    return await _run(store, investigation, options, _decide(session, approve, reject))
+    return await _run(
+        store, investigation, options, _decide(session, approve, reject), resuming=True
+    )
 
 
 def reject_leads(
@@ -202,11 +213,25 @@ async def _run(
     investigation: Investigation,
     options: AgentOptions,
     session: AgentSession | None,
+    *,
+    resuming: bool,
 ) -> AgentSession:
     settings = get_settings()
-    session = _limits(investigation, options, session, settings)
+    session = _limits(investigation, options, session, settings, resuming=resuming)
+    ceiling = _ceiling(options, session, settings)
+    spent = 0.0
+    if resuming and session.runs:
+        spent = session.runs[-1].spent_before + session.runs[-1].cost
+    if spent and spent >= ceiling:
+        # Run anyway, it would end budget_exhausted, which is final, and the
+        # leads still open could never be followed.
+        raise AgentSessionError(
+            f"the ${ceiling:.2f} cost ceiling is spent: this run and those it continues "
+            f"cost ${spent:.4f}. Raise it with --max-cost, or OSINT_MAX_COST if no "
+            "lower figure was set for the run"
+        )
     provider = build_provider(AgentProvider(session.provider))
-    limits = limits_for(session.depth, max_cost=session.max_cost)
+    limits = limits_for(session.depth, max_cost=ceiling)
     if limits.max_ai_tokens == 0:
         # Run anyway, it would stop at once and leave the case
         # budget_exhausted, which cannot be continued.
@@ -222,7 +247,7 @@ async def _run(
 
     lifecycle = _Lifecycle(investigations={investigation.id: investigation})
     lifecycle.undecided = bool(session.pending)
-    budget = BudgetEngine(limits, prices=settings.prices())
+    budget = BudgetEngine(limits, prices=settings.prices(), already_spent=spent)
     approved = [seed for lead in session.leads if (seed := _approved_seed(lead)) is not None]
     moves = len(investigation.history)
 
@@ -262,7 +287,9 @@ async def _run(
                     lifecycle.transition(
                         investigation, state, reason="agent: the model concluded"
                     )
-        session.runs.append(_record(result, provider, investigation, budget, session))
+        session.runs.append(
+            _record(result, provider, investigation, budget, session, spent_before=spent)
+        )
         store.save_investigation(investigation)
         store.agent_sessions.save(session)
     finally:
@@ -275,13 +302,15 @@ def _limits(
     options: AgentOptions,
     session: AgentSession | None,
     settings: AppSettings,
+    *,
+    resuming: bool,
 ) -> AgentSession:
     """The session this run belongs to, with the limits it will run under."""
     before = session or AgentSession(
         investigation_id=investigation.id,
         provider=settings.ai_provider,
         depth=investigation.depth,
-        max_cost=settings.max_cost,
+        max_cost=None,
         max_rounds=DEFAULT_MAX_ROUNDS,
     )
     try:
@@ -294,11 +323,26 @@ def _limits(
         update={
             "provider": provider.value,
             "depth": options.depth or before.depth,
-            "max_cost": before.max_cost if options.max_cost is None else options.max_cost,
+            "max_cost": (
+                before.max_cost if resuming and options.max_cost is None else options.max_cost
+            ),
             "max_rounds": options.max_rounds or before.max_rounds,
         },
         deep=True,
     )
+
+
+def _ceiling(options: AgentOptions, session: AgentSession, settings: AppSettings) -> float:
+    """The cost ceiling in force now.
+
+    Naming a figure for this very run is the operator overriding the
+    configuration. One carried over from an earlier run is not.
+    """
+    if options.max_cost is not None:
+        return options.max_cost
+    if session.max_cost is None:
+        return settings.max_cost
+    return min(session.max_cost, settings.max_cost)
 
 
 def _approved_seed(lead: AgentLead) -> Seed | None:
@@ -351,6 +395,8 @@ def _record(
     investigation: Investigation,
     budget: BudgetEngine,
     session: AgentSession,
+    *,
+    spent_before: float,
 ) -> AgentRunRecord:
     # The orchestrator counts the leads of its own run, decided ones included.
     counted = f"{len(result.leads)} lead(s) await the operator"
@@ -359,6 +405,9 @@ def _record(
         notes.insert(0, f"{len(session.pending)} lead(s) await the operator")
     if session.provider == AgentProvider.MOCK:
         notes.append("mock provider: no model was asked, and the findings are canned")
+    if spent_before:
+        notes.append(f"earlier runs spent ${spent_before:.4f} of this ceiling")
+    assert budget.limits.max_cost is not None
     return AgentRunRecord(
         provider=provider.name,
         model=provider.model,
@@ -373,6 +422,7 @@ def _record(
         critiques=[c.describe() for c in result.critic.critiques] if result.critic else [],
         notes=notes,
         tokens=result.usage.total + (result.critic.tokens if result.critic else 0),
-        cost=budget.spend.cost,
-        max_cost=session.max_cost,
+        cost=budget.spend.cost - spent_before,
+        max_cost=budget.limits.max_cost,
+        spent_before=spent_before,
     )

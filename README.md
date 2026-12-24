@@ -139,6 +139,11 @@ osint-profiler investigate --agent --resume <INVESTIGATION_ID> --approve <LEAD_I
 Approving a lead allows that one lookup. It does not make the lead a seed, count
 towards the gate, or say the account is the subject's.
 
+The cost ceiling covers a run and everything that resumes it. A resume uses the
+ceiling in force now: `OSINT_MAX_COST`, or the lower `--max-cost` the run was
+started with. Once it is spent, the case stays paused until you pass a higher
+`--max-cost` with `--resume`.
+
 ## Docker
 
 ```bash

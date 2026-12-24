@@ -68,10 +68,13 @@ class BudgetEngine:
         *,
         prices: Prices | None = None,
         clock: Callable[[], float] = time.monotonic,
+        already_spent: float = 0.0,
     ) -> None:
         self.limits = limits or BudgetLimits.unlimited()
         self.prices = prices or Prices()
-        self.spend = Spend()
+        # Money that earlier runs took from this same ceiling.
+        require_amount(already_spent, "already_spent")
+        self.spend = Spend(cost=already_spent)
         # Injected so tests can advance time without sleeping, and so the
         # source of elapsed time is one thing rather than scattered calls.
         self._clock = clock

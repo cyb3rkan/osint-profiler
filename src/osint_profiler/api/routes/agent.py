@@ -134,7 +134,7 @@ async def start(
             if investigation.depth is InvestigationDepth.QUICK
             else investigation.depth
         ),
-        max_cost=ceiling if body.max_cost is None else body.max_cost,
+        max_cost=body.max_cost,
         max_rounds=body.max_rounds,
     )
     return await _answer(start_agent(store, investigation, options), investigation)
@@ -144,7 +144,11 @@ async def start(
 async def resume(
     body: ResumeAgent, investigation: CurrentInvestigation, store: Store
 ) -> AgentSessionOut:
-    """Approve leads and continue, under the limits of the run that paused."""
+    """Approve leads and continue, under the limits of the run that paused.
+
+    What that run spent counts against the cost ceiling, which is the one
+    configured now unless a lower one was asked for at the start.
+    """
     return await _answer(
         resume_agent(store, investigation, AgentOptions(), approve=body.approve), investigation
     )

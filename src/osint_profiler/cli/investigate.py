@@ -83,7 +83,10 @@ def investigate(
         None, "--until", help="Stop after this phase rather than running them all."
     ),
     max_cost: float | None = typer.Option(
-        None, "--max-cost", help="Cost ceiling in USD for this run.", callback=cost_ceiling
+        None,
+        "--max-cost",
+        help="Cost ceiling in USD. With --resume it includes what earlier runs spent.",
+        callback=cost_ceiling,
     ),
     collector: list[str] | None = typer.Option(
         None,

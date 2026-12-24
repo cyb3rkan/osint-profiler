@@ -89,20 +89,25 @@ class AgentRunRecord(DomainModel):
     notes: list[str] = Field(default_factory=list)
     tokens: int = 0
     cost: float = 0.0
+    #: The ceiling, over this run and `spent_before` together.
     max_cost: float
+    #: What the runs this one resumes had already spent of it.
+    spent_before: float = 0.0
 
 
 class AgentSession(DomainModel):
     """Every agent run on one investigation, and the leads they left.
 
     The limits are those of the latest run. A resume uses them again, so
-    approving a lead cannot also raise a ceiling.
+    approving a lead cannot also raise a ceiling. Cost is stricter: one ceiling
+    covers a run and all that resume it.
     """
 
     investigation_id: str
     provider: str
     depth: InvestigationDepth
-    max_cost: float
+    #: What the operator asked for. None follows the configured ceiling.
+    max_cost: float | None
     max_rounds: int
     leads: list[AgentLead] = Field(default_factory=list)
     runs: list[AgentRunRecord] = Field(default_factory=list)

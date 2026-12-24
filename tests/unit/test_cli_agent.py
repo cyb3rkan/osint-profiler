@@ -431,6 +431,102 @@ class TestRefusals:
         assert runner.invoke(app, args).exit_code == 2
 
 
+class TestTheCeilingAcrossResumes:
+    """One ceiling covers a run and everything that resumes it. Each run costs $0.25."""
+
+    @pytest.fixture(autouse=True)
+    def model(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        proposals = [
+            ("propose_lead", {"kind": "username", "target": t, "reason": "r", "evidence_ids": []})
+            for t in ("bobsmith", "carol")
+        ]
+        monkeypatch.setattr(
+            agent_session,
+            "build_provider",
+            lambda name: MockAIProvider(script=[calling(*proposals, CONCLUDE)]),
+        )
+
+    @staticmethod
+    def runs(database: Path, investigation: str) -> list[tuple[float, float]]:
+        """What each run cost, and the ceiling it ran under."""
+        session = SQLiteStore(database).agent_sessions.get(investigation)
+        assert session is not None
+        return [(run.cost, run.max_cost) for run in session.runs]
+
+    def test_earlier_runs_count_and_a_spent_ceiling_stops_the_next(
+        self, strong: str, database: Path, github: respx.MockRouter
+    ) -> None:
+        start(strong, "--max-cost", "0.5")
+        ids = leads(database, strong)
+        second = agent("--resume", strong, "--approve", ids["bobsmith"])
+        before = github.calls.call_count
+
+        third = agent("--resume", strong, "--approve", ids["carol"])
+
+        assert "earlier runs spent $0.2500 of this ceiling" in flat(second.output)
+        assert third.exit_code == 1
+        assert "$0.50 cost ceiling is spent" in flat(third.output)
+        assert self.runs(database, strong) == [(0.25, 0.5), (0.25, 0.5)]
+        assert github.calls.call_count == before
+        store = SQLiteStore(database)
+        session = store.agent_sessions.get(strong)
+        investigation = store.investigations.get(strong)
+        assert session is not None and investigation is not None
+        assert [lead.target for lead in session.pending] == ["carol"]
+        assert investigation.status is InvestigationStatus.PAUSED
+
+    def test_earlier_spend_is_not_forgotten_inside_a_run(
+        self, monkeypatch: pytest.MonkeyPatch, strong: str, database: Path
+    ) -> None:
+        start(strong, "--max-cost", "0.6")
+        look = ("github", {"username": "erkanx99", "reason": "r"})
+        provider = scripted(monkeypatch, *[calling(look, cost=0.2)] * 3)
+        monkeypatch.setattr(provider, "estimated_converse_cost", lambda request: 0.2)
+
+        result = agent("--resume", strong)
+
+        assert "budget exhausted" in flat(result.output)
+        assert self.runs(database, strong) == [(0.25, 0.6), (pytest.approx(0.2), 0.6)]
+
+    @pytest.mark.parametrize("ceiling", ["0.4", "2"])
+    def test_the_configured_ceiling_is_the_current_one(
+        self, monkeypatch: pytest.MonkeyPatch, strong: str, database: Path, ceiling: str
+    ) -> None:
+        start(strong)
+        monkeypatch.setenv("OSINT_MAX_COST", ceiling)
+
+        agent("--resume", strong)
+
+        assert self.runs(database, strong) == [(0.25, 5.0), (0.25, float(ceiling))]
+
+    def test_a_ceiling_lowered_below_what_was_spent_refuses(
+        self, monkeypatch: pytest.MonkeyPatch, strong: str, database: Path
+    ) -> None:
+        start(strong, "--max-cost", "3")
+        monkeypatch.setenv("OSINT_MAX_COST", "0.1")
+
+        assert agent("--resume", strong).exit_code == 1
+        assert len(self.runs(database, strong)) == 1
+
+    def test_the_operator_can_raise_a_spent_ceiling_by_name(
+        self, strong: str, database: Path
+    ) -> None:
+        start(strong, "--max-cost", "0.25")
+        assert agent("--resume", strong).exit_code == 1
+
+        agent("--resume", strong, "--max-cost", "1")
+        agent("--resume", strong)
+
+        assert self.runs(database, strong) == [(0.25, 0.25), (0.25, 1.0), (0.25, 1.0)]
+
+    def test_a_new_start_has_a_ceiling_of_its_own(self, strong: str, database: Path) -> None:
+        start(strong, "--max-cost", "0.25")
+
+        start(strong, "--max-cost", "0.3")
+
+        assert self.runs(database, strong) == [(0.25, 0.25), (0.25, 0.3)]
+
+
 class TestLimits:
     def test_running_out_of_rounds_is_not_a_conclusion(
         self, monkeypatch: pytest.MonkeyPatch, strong: str
