@@ -379,15 +379,19 @@ class TestDeletionRemovesEverythingHangingOffIt:
         assert store.investigations.get("i2") is not None
 
 
+@pytest.mark.usefixtures("freed_pages_keep_their_bytes")
 class TestPurgeMeansUnrecoverable:
     """Rows leaving a query is not bytes leaving a file, and the difference is
     the whole of what an operator destroying an engagement is promised."""
 
-    def test_a_plain_delete_leaves_the_bytes_in_the_file(
+    def test_a_plain_delete_can_leave_the_bytes_in_the_file(
         self, populated: tuple[SQLiteStore, str]
     ) -> None:
         """Not a bug — SQLite frees the page for reuse. It is a bug only if the
-        platform calls it destruction, which is why the message does not."""
+        platform calls it destruction, which is why the message does not.
+
+        Also what gives the purge test below its meaning: there is something
+        there to remove."""
         store, path = populated
 
         result = erase_investigation(store, "i1")

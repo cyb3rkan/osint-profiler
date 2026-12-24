@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import socket
+import sqlite3
 from collections.abc import Iterator
 from typing import Any
 
@@ -93,3 +94,22 @@ def no_outbound_network(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
     monkeypatch.setattr(socket, "getaddrinfo", guarded_getaddrinfo)
     yield
+
+
+@pytest.fixture
+def freed_pages_keep_their_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Turn `secure_delete` off, whatever this SQLite was built with.
+
+    Ubuntu's build overwrites deleted rows by default and most others do not,
+    so what a plain delete leaves behind is not the platform's to promise. A
+    purge must work where the bytes do stay, and only there can a test show
+    that it was the purge that removed them.
+    """
+    connect = sqlite3.connect
+
+    def without_secure_delete(*args: Any, **kwargs: Any) -> sqlite3.Connection:
+        connection = connect(*args, **kwargs)
+        connection.execute("PRAGMA secure_delete = OFF")
+        return connection
+
+    monkeypatch.setattr(sqlite3, "connect", without_secure_delete)

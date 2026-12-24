@@ -267,6 +267,7 @@ class TestDeletion:
         assert "1 evidence record" in flat(result.output)
 
 
+@pytest.mark.usefixtures("freed_pages_keep_their_bytes")
 class TestPurge:
     def test_a_plain_delete_admits_the_bytes_may_remain(
         self, investigation_id: str, isolated_database: Path
@@ -283,7 +284,7 @@ class TestPurge:
         assert "may remain" in output
         assert "--purge" in output
 
-    def test_a_plain_delete_leaves_the_bytes(
+    def test_a_plain_delete_can_leave_the_bytes(
         self, investigation_id: str, isolated_database: Path
     ) -> None:
         _add_evidence(investigation_id, isolated_database)
