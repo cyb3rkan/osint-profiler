@@ -26,6 +26,10 @@ becomes a typed object nobody checked. Providers return JSON validated against
 a schema, and anything that fails validation is a provider error rather than a
 best-effort reading.
 
+**A cloud provider does not run in strict_local (§7).** The mode means nothing
+about the subject leaves this machine. `AIProvider` refuses on behalf of its
+subclasses, so a provider added later is covered without its author knowing.
+
 What is deliberately absent: no provider ships in this phase. §40 asks for the
 interface first and a reference implementation second, and an interface written
 against one vendor's SDK is an interface shaped by that vendor.
@@ -35,11 +39,23 @@ from __future__ import annotations
 
 import json
 from abc import ABC, abstractmethod
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
+from functools import wraps
+from typing import TYPE_CHECKING, Any, ClassVar
 
+from osint_profiler.config import PrivacyMode, get_settings
 from osint_profiler.core.models import Evidence
+from osint_profiler.core.providers.ai.fencing import fence_safe, flatten
+
+if TYPE_CHECKING:
+    # Annotations only: `conversation` builds on this module.
+    from osint_profiler.core.providers.ai.conversation import (
+        ConverseRequest,
+        ConverseResponse,
+    )
 
 #: Longest single evidence value passed to a model. Evidence is
 #: attacker-influenced text, and its size is bounded here rather than
@@ -158,6 +174,10 @@ class AIRequest:
     instructions: str
     #: What it may reason about. Untrusted, from collectors.
     evidence: tuple[Evidence, ...] = ()
+    #: Statements to be read against the evidence. A model or a source wrote
+    #: them, so they are data like the rest, with no id because nothing may
+    #: cite them (§16).
+    claims: tuple[str, ...] = ()
     #: Task label, for logging and cost attribution.
     task: str = "analysis"
     #: Upper bound on the response, so one call cannot consume a run's budget.
@@ -194,24 +214,27 @@ class AIRequest:
         * **It is flattened.** Each value is collapsed to a single line, so a
           fetched page cannot contribute the blank lines and headings that make
           injected text read like a new instruction block.
+        * **It cannot close its own fence.** A marker inside a value is
+          replaced, so the only markers in the block are the platform's.
 
         Nothing here strips suspicious phrases. A filter is a guess about what
         an attacker will write; structure is not.
         """
-        if not self.evidence:
+        if not self.evidence and not self.claims:
             return f"{EVIDENCE_OPEN}\n(no evidence supplied)\n{EVIDENCE_CLOSE}"
 
         lines = [EVIDENCE_OPEN]
         for item in self.evidence:
-            value = _flatten(
+            value = fence_safe(
                 item.normalized_value or item.raw_value, MAX_EVIDENCE_VALUE_LENGTH
             )
-            source = _flatten(item.source_url or item.source_type, 200)
+            source = fence_safe(item.source_url or item.source_type, 200)
             lines.append(
                 f"[id={item.id}] [type={item.data_type.value}] "
                 f"[source={source}] [reliability={item.source_reliability.value}] "
                 f"{value}"
             )
+        lines += [f"[claim] {fence_safe(claim, MAX_FINDING_LENGTH)}" for claim in self.claims]
         lines.append(EVIDENCE_CLOSE)
         return "\n".join(lines)
 
@@ -247,6 +270,29 @@ class AIResult:
         return self.of_type(FindingType.INFERENCE)
 
 
+def _refusing_call(
+    method: Callable[..., Awaitable[Any]],
+) -> Callable[..., Awaitable[Any]]:
+    """`method`, unless the privacy mode forbids the provider to run."""
+
+    @wraps(method)
+    async def guarded(self: AIProvider, *args: Any, **kwargs: Any) -> Any:
+        refusal = self.privacy_refusal()
+        if refusal:
+            raise AIProviderUnavailableError(refusal)
+        return await method(self, *args, **kwargs)
+
+    return guarded
+
+
+def _refusing_check(method: Callable[..., bool]) -> Callable[..., bool]:
+    @wraps(method)
+    def guarded(self: AIProvider) -> bool:
+        return not self.privacy_refusal() and method(self)
+
+    return guarded
+
+
 class AIProvider(ABC):
     """Interface implemented every AI backend.
 
@@ -262,6 +308,38 @@ class AIProvider(ABC):
     #: Model identifier, when the provider exposes one.
     model: str = ""
 
+    #: Whether calls leave this machine. True unless a provider says otherwise,
+    #: so forgetting to say gets it refused rather than trusted.
+    is_cloud: ClassVar[bool] = True
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        """Put the privacy guard in front of whatever a provider defines."""
+        super().__init_subclass__(**kwargs)
+        for name in ("analyze", "converse"):
+            if name in cls.__dict__:
+                setattr(cls, name, _refusing_call(cls.__dict__[name]))
+        if "is_available" in cls.__dict__:
+            cls.is_available = _refusing_check(  # type: ignore[method-assign]
+                cls.__dict__["is_available"]
+            )
+
+    def leaves_machine(self) -> bool:
+        """Whether a call sends data off this machine.
+
+        A provider whose address is configurable overrides this: being local
+        by design says nothing about where it was pointed.
+        """
+        return self.is_cloud
+
+    def privacy_refusal(self) -> str:
+        """Why the privacy mode forbids this provider, or empty if it does not."""
+        if self.leaves_machine() and get_settings().privacy_mode is PrivacyMode.STRICT_LOCAL:
+            return (
+                f"{self.name} is not on this machine and the privacy mode is strict_local; "
+                "nothing was sent. Set OSINT_PRIVACY_MODE=cloud_assisted to allow it"
+            )
+        return ""
+
     @abstractmethod
     async def analyze(self, request: AIRequest) -> AIResult:
         """Run `request` and return validated, structured findings.
@@ -270,9 +348,27 @@ class AIProvider(ABC):
         AIResponseError when the model returned nothing usable.
         """
 
+    async def converse(self, request: ConverseRequest) -> ConverseResponse:
+        """Take one turn in a conversation, possibly asking for tools.
+
+        Optional: a provider that only answers single requests inherits this
+        refusal and stays valid. An implementation sends `request.system` as
+        instructions and nothing else as instructions, and passes tool results
+        through `ToolOutput.render` in a user turn.
+        """
+        del request
+        raise AIProviderUnavailableError(
+            f"the {self.name} provider does not support tool use"
+        )
+
+    def estimated_converse_cost(self, request: ConverseRequest) -> float:
+        """Estimated cost in USD of one `converse` call. Zero for a local model."""
+        del request
+        return 0.0
+
     def is_available(self) -> bool:
         """Whether this provider can currently run."""
-        return True
+        return not self.privacy_refusal()
 
     def estimated_tokens(self, request: AIRequest) -> int:
         """Rough token count for `request`, for a pre-flight budget check.
@@ -314,7 +410,7 @@ def validate_findings(
     rejected: list[str] = []
 
     for item in raw:
-        text = _flatten(item.finding, MAX_FINDING_LENGTH)
+        text = flatten(item.finding, MAX_FINDING_LENGTH)
         if not text:
             rejected.append("a finding carried no text")
             continue
@@ -348,7 +444,7 @@ def validate_findings(
                 evidence_ids=tuple(dict.fromkeys(item.evidence_ids)),
                 confidence=item.confidence,
                 finding_type=item.finding_type,
-                reasoning_summary=_flatten(
+                reasoning_summary=flatten(
                     item.reasoning_summary, MAX_REASONING_LENGTH
                 ),
                 contradicts=tuple(
@@ -444,12 +540,3 @@ def _as_float(value: object) -> float:
         return float(value)  # type: ignore[arg-type]
     except (TypeError, ValueError):
         return -1.0
-
-
-def _flatten(value: str, limit: int) -> str:
-    """Return `value` as one bounded line.
-
-    Line structure is what makes injected text read like an instruction block,
-    so it is removed on the way in and on the way out.
-    """
-    return " ".join(str(value).split())[:limit]

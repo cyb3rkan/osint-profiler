@@ -197,6 +197,11 @@ class TestLocalByDesign:
 class TestEndpointShape:
     """Not the SSRF guard — see the module docstring for why."""
 
+    @pytest.fixture(autouse=True)
+    def any_host_allowed(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """strict_local also refuses by host; this is about the shape alone."""
+        monkeypatch.setenv("OSINT_PRIVACY_MODE", "cloud_assisted")
+
     @pytest.mark.parametrize(
         "url",
         [

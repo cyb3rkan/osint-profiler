@@ -19,6 +19,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from osint_profiler.core.investigation.agent_record import AgentSession
 from osint_profiler.core.models import (
     DomainModel,
     Engagement,
@@ -382,6 +383,36 @@ class SQLiteRelationRepository:
         return int(cursor.rowcount)
 
 
+class SQLiteAgentSessionRepository:
+    """What agent mode did on an investigation, and the leads it left."""
+
+    def __init__(self, database: Database) -> None:
+        self._db = database
+
+    def save(self, session: AgentSession) -> None:
+        with self._db.connect() as connection:
+            # The condition stands in for the foreign key this table cannot
+            # have; see the migration.
+            cursor = connection.execute(
+                "INSERT OR REPLACE INTO agent_sessions (investigation_id, payload) "
+                "SELECT id, ? FROM investigations WHERE id = ?",
+                (_dump(session), session.investigation_id),
+            )
+        if not cursor.rowcount:
+            raise StorageError(
+                f"Cannot store an agent session: investigation "
+                f"{session.investigation_id!r} does not exist"
+            )
+
+    def get(self, investigation_id: str) -> AgentSession | None:
+        with self._db.connect() as connection:
+            row = connection.execute(
+                "SELECT payload FROM agent_sessions WHERE investigation_id = ?",
+                (investigation_id,),
+            ).fetchone()
+        return _load(AgentSession, row[0]) if row else None
+
+
 class SQLiteStore:
     """Convenience facade bundling every repository over one database.
 
@@ -396,6 +427,7 @@ class SQLiteStore:
         self.evidence = SQLiteEvidenceRepository(self.database)
         self.entities = SQLiteEntityRepository(self.database)
         self.relations = SQLiteRelationRepository(self.database)
+        self.agent_sessions = SQLiteAgentSessionRepository(self.database)
 
     @property
     def database_path(self) -> Path:

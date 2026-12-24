@@ -23,6 +23,10 @@ DEFAULT_PORT = 8000
 #: match against one spelling of it.
 _EXPOSED = frozenset({"0.0.0.0", "::", "*"})  # noqa: S104
 
+#: Addresses the API answers to without being told. Repeated from its host
+#: guard because that module needs the api extra, and this one must not.
+_LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
+
 
 def serve(
     host: str = typer.Option(
@@ -59,6 +63,13 @@ def serve(
             f"port {port} can read every investigation in this database, "
             "including the subject's data. Put it behind a reverse proxy that "
             "authenticates, or bind to 127.0.0.1 and use an SSH tunnel.[/dim]\n"
+        )
+
+    if host not in _LOOPBACK:
+        console.print(
+            "[dim]Requests are answered only when addressed to localhost, 127.0.0.1 "
+            "or [::1]. To use another name or address, add its origin to "
+            f"OSINT_API_ALLOWED_ORIGINS, for example http://192.168.1.5:{port}[/dim]\n"
         )
 
     console.print(

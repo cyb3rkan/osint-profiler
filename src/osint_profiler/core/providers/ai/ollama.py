@@ -35,6 +35,9 @@ would mean opening loopback and a non-standard port in the policy that governs
 collectors, which is exactly the hole the guard exists to keep shut. The
 provider validates the URL's shape instead, and refuses anything that is not
 a plain http(s) endpoint.
+
+**Local is where it points, not what it is called.** `OLLAMA_BASE_URL` can name
+another host, and in strict_local that is refused like any cloud provider.
 """
 
 from __future__ import annotations
@@ -60,6 +63,10 @@ from osint_profiler.core.providers.ai.base import (
 
 #: Where Ollama listens by default.
 DEFAULT_BASE_URL = "http://localhost:11434"
+
+#: The only hosts that are certainly this machine. A LAN address is not one,
+#: and neither is a container's name for its host.
+_THIS_MACHINE = frozenset({"localhost", "127.0.0.1", "::1"})
 
 #: Model used when none is configured. A mid-size instruct model: large enough
 #: to follow a schema, small enough to run on an ordinary machine.
@@ -120,6 +127,8 @@ private family circumstances. These are outside this platform's scope.
 class OllamaProvider(AIProvider):
     """Local model provider, speaking Ollama's chat API."""
 
+    is_cloud = False
+
     name: str = "ollama"
     model: str = field(
         default_factory=lambda: os.environ.get("OLLAMA_MODEL", DEFAULT_MODEL)
@@ -142,6 +151,14 @@ class OllamaProvider(AIProvider):
         default_factory=lambda: os.environ.get("OSINT_AI_PROVIDER", "").strip().lower()
         == "ollama"
     )
+
+    def leaves_machine(self) -> bool:
+        """Whether `base_url` names somewhere other than this machine."""
+        return not _is_this_machine(self.base_url)
+
+    def privacy_refusal(self) -> str:
+        refusal = super().privacy_refusal()
+        return f"{refusal}, or point OLLAMA_BASE_URL at localhost" if refusal else ""
 
     def is_available(self) -> bool:
         """Whether this provider is enabled and pointed somewhere usable.
@@ -251,7 +268,11 @@ class OllamaProvider(AIProvider):
         docstring for why the SSRF guard does not belong on this path.
         """
         if self.client is None:
-            self.client = httpx.AsyncClient(timeout=self.timeout)
+            # HTTP_PROXY covers localhost too unless NO_PROXY says otherwise,
+            # and a proxy would see everything sent to a "local" model.
+            self.client = httpx.AsyncClient(
+                timeout=self.timeout, trust_env=self.leaves_machine()
+            )
         return self.client
 
     # -- response ---------------------------------------------------------
@@ -328,6 +349,18 @@ class OllamaProvider(AIProvider):
         if self.client is not None:
             await self.client.aclose()
             self.client = None
+
+
+def _is_this_machine(url: str) -> bool:
+    """Whether a request to `url` stays here.
+
+    Read with the parser that will send the request, so the two cannot disagree
+    about which part of an odd URL is the host. An unreadable one is not local.
+    """
+    try:
+        return httpx.URL(url).host in _THIS_MACHINE
+    except httpx.InvalidURL:
+        return False
 
 
 def _is_plain_http_url(url: str) -> bool:

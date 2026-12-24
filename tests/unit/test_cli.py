@@ -101,7 +101,21 @@ class TestCLIStatus:
         # the provider reads as ready. Both are correct; silence is not.
         assert "package is not installed" in flat or "anthropic" in flat
 
+    @pytest.mark.parametrize("name", ["ANTHROPIC_API_KEY", "GROQ_API_KEY"])
+    def test_status_says_when_the_privacy_mode_is_what_refuses(
+        self, monkeypatch: pytest.MonkeyPatch, name: str
+    ) -> None:
+        """A key is set and nothing runs: the reason has to be on this screen."""
+        monkeypatch.setenv(name, "test-key")
+        monkeypatch.setenv("OSINT_PRIVACY_MODE", "strict_local")
+
+        flat = " ".join(runner.invoke(app, ["status"]).output.split())
+
+        assert "strict_local refuses cloud models" in flat
+        assert "OSINT_PRIVACY_MODE=cloud_assisted" in flat
+
     def test_status_reports_a_ready_provider(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("OSINT_PRIVACY_MODE", "cloud_assisted")
         monkeypatch.setenv("BRAVE_API_KEY", "test-key")
 
         result = runner.invoke(app, ["status"])

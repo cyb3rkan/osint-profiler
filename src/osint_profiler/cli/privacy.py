@@ -3,11 +3,9 @@
 Two commands that answer the questions an operator has before a run and after
 one: where does the subject's data go, and how do I destroy it.
 
-The disclosure view exists because `privacy_mode` used to be printed on the
-status screen and read by nothing. An operator saw `strict_local`, concluded
-their work stayed local, and was wrong the moment a search key was configured.
-This prints what is actually wired up, and says so plainly when the mode and
-the configuration disagree.
+The disclosure view prints what can actually run, what the privacy mode
+refuses, and what it does not cover. It says so plainly if a provider the mode
+should refuse is able to run anyway.
 """
 
 from __future__ import annotations
@@ -75,13 +73,12 @@ def disclosures() -> None:
     console.print(table)
 
     if report.mode_is_contradicted:
-        # Louder than the summary line, because the operator set the mode
-        # deliberately and is entitled to know it does not do what it says.
+        # Louder than the summary line: the operator chose the mode and is
+        # entitled to know it is not holding.
         console.print(
-            f"\n[red]Privacy mode {report.mode.value} is not enforced.[/red] "
-            "[dim]It is a label on the status screen; the providers above are "
-            "what actually run. To keep data local, unset the provider keys "
-            "rather than relying on the mode.[/dim]"
+            f"\n[red]Privacy mode {report.mode.value} is not being enforced.[/red] "
+            "[dim]A provider it should refuse can run. Unset the provider keys "
+            "until this is fixed.[/dim]"
         )
 
     console.print(f"\n[dim]{report.caveat()}[/dim]")

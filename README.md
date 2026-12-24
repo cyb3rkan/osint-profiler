@@ -98,9 +98,13 @@ The frontend has **no build step and no dependencies** — three plain files
 bundler, no CDN, no web font: nothing is fetched from anyone else, so opening
 a case tells no third party that you did. The source is short enough to read.
 
-Running an investigation stays a console operation
-(`osint-profiler investigate`); the page reads what a run produced, and says
-so rather than offering a button that quietly does less.
+The page can run agent mode (below), show its trace and take your decisions on
+the leads it left. The full seven-phase pipeline stays a console operation
+(`osint-profiler investigate`), and the page says so.
+
+It answers only requests addressed to `localhost`, `127.0.0.1` or `[::1]`, so a
+web page cannot reach it by pointing its own domain here. To use another name or
+address, list its origin in `OSINT_API_ALLOWED_ORIGINS`.
 
 **The server has no authentication.** It binds to loopback by default, and
 anyone who can reach the port can read every investigation in the configured
@@ -110,6 +114,35 @@ reverse proxy, or use an SSH tunnel.
 The API is a thin adapter, not a second implementation — `GET
 /investigations/{id}/export` returns the same document `osint-profiler export`
 writes, from the same core code. A test asserts they are byte-identical.
+
+## Agent Mode
+
+A model chooses what to look at next, one round at a time, instead of the fixed
+pipeline running every phase:
+
+```bash
+osint-profiler investigate --agent -i <INVESTIGATION_ID> --provider mock
+```
+
+`--provider` is `anthropic`, `groq`, or `mock`, which calls no model and is for
+trying the flow. The first two are cloud services and are refused unless
+`OSINT_PRIVACY_MODE=cloud_assisted`. `--max-cost`, `--max-rounds` and `--depth`
+set the limits. Only public GitHub accounts can be read so far.
+
+The model may only read the subjects you supplied. Anyone else it comes across
+is recorded as a lead, the run pauses, and you decide:
+
+```bash
+osint-profiler investigate --agent --resume <INVESTIGATION_ID> --approve <LEAD_ID>
+```
+
+Approving a lead allows that one lookup. It does not make the lead a seed, count
+towards the gate, or say the account is the subject's.
+
+The cost ceiling covers a run and everything that resumes it. A resume uses the
+ceiling in force now: `OSINT_MAX_COST`, or the lower `--max-cost` the run was
+started with. Once it is spent, the case stays paused until you pass a higher
+`--max-cost` with `--resume`.
 
 ## Docker
 
@@ -155,6 +188,15 @@ cp .env.example .env
 All keys are optional. `osint-profiler status` reports what is configured, and
 `osint-profiler privacy disclosures` reports which third parties your current
 configuration will expose the subject's data to.
+
+The default privacy mode is `strict_local`. In it, cloud models (Anthropic,
+Groq), the search provider, and an Ollama server on any host other than
+`localhost`, `127.0.0.1` or `[::1]` are refused before anything is sent, even
+when a key is set. From a container, `host.docker.internal` counts as another
+host. Set `OSINT_PRIVACY_MODE=cloud_assisted` to allow them.
+
+The mode does not stop collection: collectors still request public pages and
+look up domains, so those sites and the DNS resolver see the requests.
 
 ## Status
 

@@ -7,6 +7,7 @@ unusable database the same way rather than twenty different ways.
 
 from __future__ import annotations
 
+import math
 import sqlite3
 import sys
 
@@ -39,6 +40,13 @@ def make_console(*, stderr: bool = False) -> Console:
 
 
 _errors = make_console(stderr=True)
+
+
+def cost_ceiling(value: float | None) -> float | None:
+    """Option callback for `--max-cost`. Click's float accepts nan and inf."""
+    if value is not None and not (math.isfinite(value) and value >= 0):
+        raise typer.BadParameter("a cost ceiling is an amount in USD, 0 or more")
+    return value
 
 
 def database_path(database_url: str) -> str:

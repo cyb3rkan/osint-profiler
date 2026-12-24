@@ -20,7 +20,8 @@ import typer
 from rich.panel import Panel
 from rich.table import Table
 
-from osint_profiler.cli._context import make_console, open_store
+from osint_profiler.cli import agent as agent_cli
+from osint_profiler.cli._context import cost_ceiling, make_console, open_store
 from osint_profiler.config import get_settings
 from osint_profiler.core.analysts.critic import Critic
 from osint_profiler.core.analysts.evidence import EvidenceAnalyst
@@ -35,6 +36,7 @@ from osint_profiler.core.collectors.factory import COLLECTOR_FACTORIES
 from osint_profiler.core.collectors.factory import (
     build_registry as build_collectors,
 )
+from osint_profiler.core.investigation.agent_session import AgentOptions, AgentProvider
 from osint_profiler.core.investigation.service import InvestigationService
 from osint_profiler.core.models import (
     Investigation,
@@ -74,14 +76,17 @@ _STOP_LABEL: dict[StopReason, tuple[str, str]] = {
 
 
 def investigate(
-    investigation: str = typer.Option(
-        ..., "--investigation", "-i", help="Investigation to run."
+    investigation: str | None = typer.Option(
+        None, "--investigation", "-i", help="Investigation to run."
     ),
     until: Phase | None = typer.Option(
         None, "--until", help="Stop after this phase rather than running them all."
     ),
     max_cost: float | None = typer.Option(
-        None, "--max-cost", help="Cost ceiling in USD for this run."
+        None,
+        "--max-cost",
+        help="Cost ceiling in USD. With --resume it includes what earlier runs spent.",
+        callback=cost_ceiling,
     ),
     collector: list[str] | None = typer.Option(
         None,
@@ -106,8 +111,74 @@ def investigate(
         "--dry-run",
         help="Report what the run would do without reaching outward.",
     ),
+    agent: bool = typer.Option(
+        False,
+        "--agent",
+        help="Let a model choose the steps instead of running the pipeline.",
+    ),
+    provider: AgentProvider | None = typer.Option(
+        None,
+        "--provider",
+        help="With --agent: who plays the model. Default: OSINT_AI_PROVIDER.",
+    ),
+    depth: InvestigationDepth | None = typer.Option(
+        None,
+        "--depth",
+        help="With --agent: use this depth's limits instead of the investigation's.",
+    ),
+    max_rounds: int | None = typer.Option(
+        None, "--max-rounds", min=1, max=50, help="With --agent: rounds before it must stop."
+    ),
+    resume: str | None = typer.Option(
+        None, "--resume", help="With --agent: continue this paused investigation."
+    ),
+    approve: list[str] | None = typer.Option(
+        None, "--approve", help="With --resume: allow this lead to be looked up. Repeatable."
+    ),
+    reject: list[str] | None = typer.Option(
+        None, "--reject", help="With --resume: turn this lead down. Repeatable."
+    ),
 ) -> None:
-    """Run an investigation through the pipeline."""
+    """Run an investigation, through the pipeline or with --agent."""
+    if agent:
+        _refuse_ignored(
+            "does not apply with --agent",
+            {
+                "--until": until,
+                "--collector": collector,
+                "--image-root": image_root,
+                "--dry-run": dry_run,
+            },
+        )
+        if resume is None:
+            _refuse_ignored("needs --resume", {"--approve": approve, "--reject": reject})
+        if (resume is None) == (investigation is None):
+            raise typer.BadParameter("--agent needs either --investigation or --resume")
+        agent_cli.run(
+            resume or investigation or "",
+            AgentOptions(
+                provider=provider, depth=depth, max_cost=max_cost, max_rounds=max_rounds
+            ),
+            resume=resume is not None,
+            approve=approve or (),
+            reject=reject or (),
+        )
+        return
+
+    _refuse_ignored(
+        "needs --agent",
+        {
+            "--provider": provider,
+            "--depth": depth,
+            "--max-rounds": max_rounds,
+            "--resume": resume,
+            "--approve": approve,
+            "--reject": reject,
+        },
+    )
+    if investigation is None:
+        raise typer.BadParameter("Missing option '--investigation' / '-i'.")
+
     store = open_store()
     found = store.investigations.get(investigation)
     if found is None:
@@ -143,6 +214,13 @@ def investigate(
     _print_phases(result)
     _print_budget(result.budget)
     _print_summary(result)
+
+
+def _refuse_ignored(why: str, options: dict[str, object]) -> None:
+    """Stop on an option this kind of run would silently disregard."""
+    for name, value in options.items():
+        if value:
+            raise typer.BadParameter(f"{name} {why}")
 
 
 async def _run(

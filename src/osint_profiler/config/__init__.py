@@ -7,7 +7,9 @@ No secrets are hard-coded. All provider keys come from the user (BYOK).
 from __future__ import annotations
 
 from enum import StrEnum
+from typing import Annotated
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from osint_profiler.core.budget.model import Prices
@@ -21,6 +23,10 @@ __all__ = [
     "PrivacyMode",
     "get_settings",
 ]
+
+
+#: A sum in USD. A ceiling of NaN would never be reached, so it is not one.
+Amount = Annotated[float, Field(ge=0, allow_inf_nan=False)]
 
 
 class PrivacyMode(StrEnum):
@@ -71,17 +77,17 @@ class AppSettings(BaseSettings):
 
     # --- Investigation defaults ---
     default_depth: InvestigationDepth = InvestigationDepth.STANDARD
-    max_cost: float = 5.00
+    max_cost: Amount = 5.00
 
     # --- Provider prices (USD) ---
     # Every price defaults to zero, and that is deliberate. Provider pricing
     # changes, so a hard-coded rate ages into a wrong answer that reads as
     # authoritative. An unpriced run under-reports visibly; a wrongly-priced
     # one does not.
-    price_per_search: float = 0.0
-    price_per_fetch: float = 0.0
-    price_per_1k_ai_tokens: float = 0.0
-    price_per_image: float = 0.0
+    price_per_search: Amount = 0.0
+    price_per_fetch: Amount = 0.0
+    price_per_1k_ai_tokens: Amount = 0.0
+    price_per_image: Amount = 0.0
 
     def prices(self) -> Prices:
         """The configured provider prices, as the budget engine wants them."""

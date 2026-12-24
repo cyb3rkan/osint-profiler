@@ -24,7 +24,8 @@ charges that were never incurred.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import math
+from dataclasses import dataclass, field, fields
 from enum import StrEnum
 
 
@@ -72,6 +73,23 @@ class BudgetError(RuntimeError):
     """
 
 
+def require_amount(value: float, name: str) -> None:
+    """Raise unless `value` is finite and not negative.
+
+    NaN compares false with everything, so a ceiling of NaN is never reached
+    and a NaN added to a total stops every later check from binding.
+    """
+    if not (math.isfinite(value) and value >= 0):
+        raise ValueError(f"{name} must be a finite amount, 0 or more; got {value}")
+
+
+def _require_amounts(amounts: Prices | BudgetLimits) -> None:
+    for item in fields(amounts):
+        value = getattr(amounts, item.name)
+        if value is not None:
+            require_amount(value, item.name)
+
+
 @dataclass(frozen=True, slots=True)
 class Prices:
     """What each unit of each resource costs, in USD.
@@ -88,6 +106,9 @@ class Prices:
     #: here rather than at each call site keeps the unit consistent.
     per_1k_ai_tokens: float = 0.0
     per_image: float = 0.0
+
+    def __post_init__(self) -> None:
+        _require_amounts(self)
 
     def cost_of(self, resource: Resource, units: float) -> float:
         """What `units` of `resource` costs at these prices."""
@@ -137,6 +158,9 @@ class BudgetLimits:
     #: How deep adaptive expansion may recurse. Enforced by the expansion
     #: engine; carried here so every ceiling lives in one place.
     max_depth: int | None = None
+
+    def __post_init__(self) -> None:
+        _require_amounts(self)
 
     def limit_for(self, resource: Resource) -> float | None:
         """The ceiling on one resource, or None if it is unlimited."""

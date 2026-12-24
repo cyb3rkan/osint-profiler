@@ -29,6 +29,8 @@ class MockSearchProvider(SearchProvider):
     the queries it actually cares about.
     """
 
+    is_cloud = False
+
     name: str = "mock"
     responses: dict[str, list[SearchResult]] = field(default_factory=dict)
     default_results: list[SearchResult] = field(default_factory=list)

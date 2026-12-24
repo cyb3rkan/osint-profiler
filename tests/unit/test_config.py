@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import os
 
+import pytest
+from pydantic import ValidationError
+
 from osint_profiler.config import AppSettings, InvestigationDepth, PrivacyMode
 
 
@@ -69,3 +72,14 @@ class TestInvestigationDepthEnum:
     def test_all_depths_exist(self) -> None:
         depths = {d.value for d in InvestigationDepth}
         assert depths == {"quick", "standard", "deep"}
+
+
+@pytest.mark.parametrize("name", ["OSINT_MAX_COST", "OSINT_PRICE_PER_SEARCH"])
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf", "-1"])
+def test_a_cost_must_be_a_real_amount(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    monkeypatch.setenv(name, value)
+
+    with pytest.raises(ValidationError, match=name.removeprefix("OSINT_").lower()):
+        AppSettings()

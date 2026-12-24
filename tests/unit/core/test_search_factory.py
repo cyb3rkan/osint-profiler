@@ -20,6 +20,12 @@ def no_ambient_key(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("BRAVE_API_KEY", raising=False)
 
 
+@pytest.fixture(autouse=True)
+def cloud_allowed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The default mode is strict_local, where a cloud engine is refused."""
+    monkeypatch.setenv("OSINT_PRIVACY_MODE", "cloud_assisted")
+
+
 class TestRegistryConstruction:
     async def test_known_providers_are_registered(self) -> None:
         assert "brave" in build_registry()

@@ -40,7 +40,9 @@ RUN useradd --create-home --uid 10001 osint
 # §5 is BYOK, and an operator who wants a model can supply one — baking a
 # vendor SDK into every image serves the minority who use it.
 COPY --from=builder /dist/*.whl /tmp/
-RUN python -m pip install --no-cache-dir /tmp/*.whl[api] \
+# The wildcard is expanded before `[api]` is attached: to the shell the two
+# together are one pattern, in which `[api]` means "a, p or i".
+RUN python -m pip install --no-cache-dir "$(echo /tmp/*.whl)[api]" \
     && rm -rf /tmp/*.whl
 
 # Where the SQLite file lives. Declared as a volume so a `docker run` that

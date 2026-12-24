@@ -128,12 +128,40 @@
     </p>
     <div id="gate"></div>
 
-    <h2>5 · Result</h2>
+    <h2>5 · Agent run</h2>
     <p class="note">
-      Running an investigation is a console operation
-      (<code>osint-profiler investigate</code>). This page reads what a run
-      produced.
+      A model decides what to look at next. It may only read the subjects you
+      supplied. Anyone else it comes across is listed for you to decide on.
+      A quick investigation uses standard limits here, since quick allows no AI.
+      The full seven-phase pipeline is still a console operation
+      (<code>osint-profiler investigate</code>).
     </p>
+    <form id="agent-form" class="row">
+      <label>
+        <span>Provider</span>
+        <select id="agent-provider">
+          <option value="mock">mock (no model)</option>
+          <option value="anthropic">anthropic (cloud)</option>
+          <option value="groq">groq (cloud)</option>
+        </select>
+      </label>
+      <label>
+        <span>Max rounds</span>
+        <input id="agent-rounds" type="number" min="1" max="50" value="8" required>
+      </label>
+      <label>
+        <span>Max cost, USD</span>
+        <input id="agent-cost" type="number" min="0.01" step="0.01" placeholder="configured">
+      </label>
+      <button id="agent-start" type="submit">Run agent</button>
+    </form>
+    <p id="agent-progress" class="note" role="status" hidden>
+      Running. With a real model this can take minutes.
+    </p>
+    <div id="agent-leads"></div>
+    <div id="agent-runs"></div>
+
+    <h2>6 · Result</h2>
     <div class="row">
       <button id="export-button" type="button">Load export</button>
       <button id="delete-button" type="button" class="danger">Delete…</button>

@@ -377,3 +377,51 @@ class TestPrices:
     def test_configured_prices_are_reported_as_such(self) -> None:
         assert Prices(per_search=0.01).are_configured is True
         assert Prices().are_configured is False
+
+
+#: NaN compares false with everything, so a ceiling of NaN is never reached.
+NOT_AMOUNTS = [float("nan"), float("inf"), float("-inf"), -1.0]
+
+
+@pytest.mark.parametrize("bad", NOT_AMOUNTS)
+class TestOnlyRealAmountsAreAccepted:
+    @pytest.mark.parametrize("field", ["max_cost", "max_seconds", "max_ai_tokens"])
+    def test_a_limit(self, bad: float, field: str) -> None:
+        with pytest.raises(ValueError, match=field):
+            BudgetLimits(**{field: bad})
+
+    def test_a_limit_from_a_profile(self, bad: float) -> None:
+        with pytest.raises(ValueError, match="max_cost"):
+            limits_for(InvestigationDepth.STANDARD, max_cost=bad)
+
+    def test_a_price(self, bad: float) -> None:
+        with pytest.raises(ValueError, match="per_search"):
+            Prices(per_search=bad)
+
+    @pytest.mark.parametrize("limits", [BudgetLimits(max_cost=1.0), BudgetLimits.unlimited()])
+    def test_an_estimate_is_refused(self, bad: float, limits: BudgetLimits) -> None:
+        engine = BudgetEngine(limits)
+
+        decision = engine.spend_on(Resource.SEARCH, estimated_cost=bad)
+
+        assert decision.outcome is BudgetOutcome.COST_EXCEEDED
+        assert "not an amount" in decision.reason
+        assert engine.spend.cost == 0
+        assert engine.spend.refusals == 1
+
+    def test_units_are_refused(self, bad: float) -> None:
+        engine = BudgetEngine(BudgetLimits(max_ai_tokens=10))
+
+        assert not engine.can_afford(Resource.AI_TOKENS, bad)
+
+    def test_a_reported_cost_cannot_poison_the_total(self, bad: float) -> None:
+        engine = BudgetEngine(BudgetLimits(max_cost=1.0))
+        engine.record(Resource.SEARCH, cost=0.9)
+
+        with pytest.raises(ValueError, match="cost"):
+            engine.record(Resource.SEARCH, cost=bad)
+        with pytest.raises(ValueError, match="units"):
+            engine.record(Resource.SEARCH, bad)
+
+        assert engine.spend.cost == 0.9
+        assert not engine.can_afford(Resource.SEARCH, estimated_cost=0.2)

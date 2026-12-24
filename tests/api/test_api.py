@@ -43,7 +43,7 @@ def isolated_database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 @pytest.fixture
 def client() -> Iterator[TestClient]:
-    with TestClient(create_app()) as test_client:
+    with TestClient(create_app(), base_url="http://127.0.0.1") as test_client:
         yield test_client
 
 
@@ -279,6 +279,17 @@ class TestPrivacyOverHttp:
 
         assert "sends nothing to its developers" in body["caveat"]
 
+    def test_a_search_key_does_not_contradict_strict_local(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("BRAVE_API_KEY", "test-key-not-real")
+
+        body = client.get("/privacy/disclosures").json()
+
+        assert body["privacy_mode"] == "strict_local"
+        assert body["mode_is_contradicted"] is False
+        assert "refuses cloud AI models" in body["summary"]
+
     def test_deleting_reports_what_it_removed(
         self, client: TestClient, seeded: str
     ) -> None:
@@ -335,7 +346,7 @@ class TestTheServerDoesNotExposeItself:
         """Opening CORS must remain possible — it just must be deliberate."""
         monkeypatch.setenv("OSINT_API_ALLOWED_ORIGINS", "https://ui.local")
 
-        with TestClient(create_app()) as configured:
+        with TestClient(create_app(), base_url="http://127.0.0.1") as configured:
             response = configured.get(
                 "/health", headers={"Origin": "https://ui.local"}
             )
@@ -363,7 +374,9 @@ class TestFailuresDoNotDescribeThemselves:
         def boom() -> None:
             raise RuntimeError("secret internal detail")
 
-        with TestClient(application, raise_server_exceptions=False) as broken:
+        with TestClient(
+            application, base_url="http://127.0.0.1", raise_server_exceptions=False
+        ) as broken:
             response = broken.get("/boom")
 
         assert response.status_code == 500
@@ -379,7 +392,9 @@ class TestFailuresDoNotDescribeThemselves:
         corrupt.write_bytes(b"not a database")
         monkeypatch.setenv("OSINT_DATABASE_URL", f"sqlite:///{corrupt}")
 
-        with TestClient(create_app(), raise_server_exceptions=False) as broken:
+        with TestClient(
+            create_app(), base_url="http://127.0.0.1", raise_server_exceptions=False
+        ) as broken:
             response = broken.get("/engagements")
 
         assert response.status_code == 503
@@ -426,6 +441,7 @@ class TestTheServeCommandDefaultsToLoopback:
 
         assert "any interface" in output
         assert "no authentication" in output
+        assert "add its origin to OSINT_API_ALLOWED_ORIGINS" in output
         assert started["host"] == "0.0.0.0"
 
     def test_the_default_binding_does_not_warn(
@@ -439,3 +455,4 @@ class TestTheServeCommandDefaultsToLoopback:
         result = CliRunner().invoke(cli_app, ["serve"])
 
         assert "any interface" not in " ".join(result.output.split())
+        assert "OSINT_API_ALLOWED_ORIGINS" not in result.output

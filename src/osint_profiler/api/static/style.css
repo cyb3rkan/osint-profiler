@@ -163,6 +163,36 @@ button.link {
 .gate .verdict { font-weight: 600; }
 .gate .why { color: var(--dim); font-size: 0.88rem; margin-top: 0.25rem; }
 
+h3 { font-size: 0.92rem; margin: 1rem 0 0.35rem; }
+
+.leads, .run {
+  margin-top: 1rem;
+  padding: 0.8rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.leads { border-color: var(--warn); }
+.leads h3 { margin-top: 0; }
+.lead {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0 0.7rem;
+  align-items: start;
+  padding: 0.6rem 0;
+  border-top: 1px solid var(--line);
+}
+.lead .checkbox { margin: 0; }
+.lead > .why, .lead > .cites { grid-column: 1 / -1; }
+.run summary { cursor: pointer; font-weight: 600; }
+.why { color: var(--dim); font-size: 0.86rem; margin: 0.25rem 0; }
+.problem { color: var(--warn); font-size: 0.88rem; margin: 0.25rem 0; }
+.claim, .round { margin: 0.6rem 0 0.2rem; }
+.round { font-weight: 600; font-size: 0.86rem; }
+.cites { list-style: none; margin: 0.2rem 0 0.5rem; padding: 0; font-size: 0.84rem; }
+.cites li { display: flex; gap: 0.6rem; flex-wrap: wrap; padding: 0.15rem 0; }
+.cites code { color: var(--dim); }
+
 .output {
   margin-top: 0.9rem;
   padding: 0.8rem;

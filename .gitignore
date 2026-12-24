@@ -36,6 +36,7 @@ desktop.ini
 htmlcov/
 .pytest_cache/
 .mypy_cache/
+.ruff_cache/
 
 # OSINT Profiler data
 data/
@@ -43,6 +44,9 @@ investigations/
 *.db
 *.sqlite
 *.sqlite3
+
+# Local live-API smoke test: spends real money, run by hand
+scripts/agent_smoke.py
 
 # Logs
 *.log

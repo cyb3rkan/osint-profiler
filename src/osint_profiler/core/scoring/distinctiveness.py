@@ -204,6 +204,24 @@ def _matches_known_profile_host(host: str) -> bool:
     )
 
 
+#: Path segments that come before the account name on some platforms, as in
+#: `linkedin.com/in/<name>` and `stackoverflow.com/users/<number>/<name>`.
+_ACCOUNT_PREFIXES = frozenset({"in", "user", "users", "u", "profile", "c", "channel"})
+
+
+def profile_handle(url: str) -> str | None:
+    """The account a profile URL names, or None if it is not on a known platform."""
+    if not _matches_known_profile_host(_host_of(url)):
+        return None
+    path = url.split("://", 1)[-1].split("?", 1)[0].split("#", 1)[0].partition("/")[2]
+    segments = [part for part in path.lower().split("/") if part]
+    if len(segments) > 1 and segments[0] in _ACCOUNT_PREFIXES:
+        segments = segments[1:]
+        if len(segments) > 1 and segments[0].isdigit():
+            segments = segments[1:]
+    return segments[0].lstrip("@~") or None if segments else None
+
+
 def combine(scores: list[float]) -> float:
     """Combine independent distinctiveness scores into one.
 

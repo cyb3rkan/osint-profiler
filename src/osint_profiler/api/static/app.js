@@ -129,8 +129,10 @@ async function openInvestigation(id) {
   state.investigationId = id || null;
   $("case-panel").hidden = !id;
   $("export-output").hidden = true;
+  clear($("agent-leads"));
+  clear($("agent-runs"));
   if (!id) return;
-  await Promise.all([loadSeeds(), loadGate()]);
+  await Promise.all([loadSeeds(), loadGate(), loadAgent()]);
 }
 
 /* ------------------------------------------------------------------ seeds */
@@ -199,6 +201,177 @@ async function loadGate() {
   }
 
   target.appendChild(box);
+}
+
+/* ------------------------------------------------------------------ agent */
+
+/** An element holding text. The only way agent output reaches the page. */
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+const words = (value) => value.replace(/_/g, " ");
+const dollars = (value) => `$${value.toFixed(4)}`;
+
+function evidenceList(items) {
+  const list = el("ul", "cites");
+  for (const item of items) {
+    const row = el("li");
+    row.append(el("code", "", item.id), el("span", "", item.value || "no longer held"));
+    list.appendChild(row);
+  }
+  return list;
+}
+
+async function loadAgent() {
+  const id = state.investigationId;
+  const session = await api(`/investigations/${id}/agent`);
+  // The operator may have opened another case while this was in flight.
+  if (id === state.investigationId) renderAgent(session);
+}
+
+function renderAgent(session) {
+  const leads = $("agent-leads");
+  const runs = $("agent-runs");
+  clear(leads);
+  clear(runs);
+  if (!session) return;
+
+  if (session.status === "paused") leads.appendChild(leadsForm(session));
+  // Newest first: it is the one just asked for.
+  session.runs.forEach((run, index) => {
+    const box = el("details", "run");
+    box.open = index === session.runs.length - 1;
+    fillRun(box, run, index + 1);
+    runs.prepend(box);
+  });
+}
+
+function leadsForm(session) {
+  const form = el("form", "leads");
+  const pending = session.leads.filter((lead) => lead.status === "pending");
+
+  form.appendChild(el("h3", "", `Paused · ${pending.length} lead(s) awaiting you`));
+  if (pending.length) {
+    form.appendChild(el("p", "note",
+      "Nothing about these was fetched. Approving one allows that single lookup. " +
+      "It does not make it a seed, or say it is the subject's."));
+  }
+
+  for (const lead of pending) {
+    const row = el("div", "lead");
+    const label = el("label", "checkbox");
+    const box = el("input");
+    box.type = "checkbox";
+    box.name = "lead";
+    box.value = lead.id;
+    box.disabled = !lead.grants;
+    const title = el("span");
+    title.append(
+      el("strong", "", `${words(lead.kind)} ${lead.target}`),
+      el("br"),
+      lead.grants
+        ? `Approve: allows reading ${lead.grants}`
+        : "Cannot be approved: no agent tool can look this up yet"
+    );
+    label.append(box, title);
+
+    const reject = el("button", "danger", "Reject");
+    reject.type = "button";
+    reject.addEventListener("click", guard(() => agentCall(
+      (path) => api(`${path}/leads/${encodeURIComponent(lead.id)}/reject`, { method: "POST" })
+    )));
+
+    row.append(label, reject, el("p", "why", lead.origin));
+    row.append(lead.evidence.length
+      ? evidenceList(lead.evidence)
+      : el("p", "why", "Cited no evidence."));
+    form.appendChild(row);
+  }
+
+  const resume = el("button", "", "Resume with approved leads");
+  resume.type = "submit";
+  const update = () => {
+    const approved = form.querySelectorAll("input[name=lead]:checked").length;
+    resume.textContent = approved
+      ? `Approve ${approved} and resume`
+      : "Resume without approving any";
+  };
+  update();
+  form.addEventListener("change", update);
+  form.addEventListener("submit", guard(async () => {
+    const checked = form.querySelectorAll("input[name=lead]:checked");
+    const approve = Array.from(checked, (input) => input.value);
+    await agentCall((path) => api(`${path}/resume`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ approve }),
+    }));
+  }));
+  form.appendChild(resume);
+  return form;
+}
+
+function fillRun(box, run, number) {
+  box.appendChild(el("summary", "",
+    `Run ${number} · ${run.provider} · ${words(run.stop)} · ` +
+    `ended in ${words(run.ended_in)} · ${dollars(run.cost)} of $${run.max_cost.toFixed(2)}`));
+  if (run.error) box.appendChild(el("p", "problem", run.error));
+  for (const note of run.notes) box.appendChild(el("p", "note", note));
+
+  box.appendChild(el("h3", "", `Findings (${run.findings.length})`));
+  for (const finding of run.findings) {
+    box.appendChild(el("p", "claim", `${finding.claim} (${finding.confidence.toFixed(2)})`));
+    box.appendChild(evidenceList(finding.evidence));
+  }
+  for (const reason of run.rejected) box.appendChild(el("p", "problem", `Refused: ${reason}`));
+  if (run.critic) box.appendChild(el("p", "note", `Critic: ${run.critic}`));
+  for (const critique of run.critiques) box.appendChild(el("p", "problem", critique));
+  if (run.summary) box.appendChild(el("p", "note", `The model's summary: ${run.summary}`));
+
+  box.appendChild(el("h3", "", "Trace"));
+  for (const round of run.rounds) {
+    box.appendChild(el("p", "round",
+      `Round ${round.index} · ${round.evidence_added} new evidence · ` +
+      `${round.fetches} fetch(es) · ${round.tokens} tokens · ${dollars(round.cost)}`));
+    if (round.reasoning) box.appendChild(el("p", "why", round.reasoning));
+    const list = el("ul", "cites");
+    for (const action of round.actions) {
+      const row = el("li");
+      row.append(
+        el("code", "", action.tool),
+        // `conclude` carries the findings, which are shown above.
+        el("span", "", action.tool === "conclude"
+          ? words(action.outcome)
+          : `${action.arguments} → ${words(action.outcome)} · why: ${action.why}`)
+      );
+      list.appendChild(row);
+    }
+    box.appendChild(list);
+  }
+}
+
+/** Make one agent request with every agent control held until it answers. */
+async function agentCall(request) {
+  const id = state.investigationId;
+  const controls = document.querySelectorAll(
+    "#agent-form button, #agent-leads button, #agent-leads input");
+  const before = Array.from(controls, (control) => control.disabled);
+  controls.forEach((control) => { control.disabled = true; });
+  $("agent-progress").hidden = false;
+  try {
+    const session = await request(`/investigations/${id}/agent`);
+    if (id === state.investigationId) renderAgent(session);
+    await loadInvestigations();
+    // An earlier refusal would otherwise still be on screen above this answer.
+    show("Agent mode answered.", "ok");
+  } finally {
+    controls.forEach((control, index) => { control.disabled = before[index]; });
+    $("agent-progress").hidden = true;
+  }
 }
 
 /* ----------------------------------------------------------------- export */
@@ -381,6 +554,19 @@ $("seed-form").addEventListener("submit", guard(async () => {
   // from what was typed. Saying so avoids an operator concluding their input
   // was ignored.
   show(`Added ${created.seed_type.replace(/_/g, " ")}: ${created.value}`, "ok");
+}));
+
+$("agent-form").addEventListener("submit", guard(async () => {
+  const cost = $("agent-cost").value;
+  await agentCall((path) => api(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      provider: $("agent-provider").value,
+      max_rounds: Number($("agent-rounds").value),
+      max_cost: cost ? Number(cost) : null,
+    }),
+  }));
 }));
 
 $("export-button").addEventListener("click", guard(loadExport));

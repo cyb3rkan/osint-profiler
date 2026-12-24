@@ -92,6 +92,7 @@ class TestSeedAdd:
         # Seeds strong enough to pass the intelligence gate.
         _add(investigation_id, "username", "erkansahin")
         _add(investigation_id, "public_social_profile", "https://github.com/erkansahin")
+        _add(investigation_id, "domain", "erkansahin.example")
 
         for state in ("seed_resolution", "identity_resolution", "identity_confirmed"):
             moved = runner.invoke(

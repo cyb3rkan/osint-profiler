@@ -52,7 +52,7 @@ def isolated_database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 @pytest.fixture
 def client() -> Iterator[TestClient]:
-    with TestClient(create_app()) as test_client:
+    with TestClient(create_app(), base_url="http://127.0.0.1") as test_client:
         yield test_client
 
 
@@ -70,18 +70,19 @@ class TestTheAssetsAreServed:
     @pytest.mark.parametrize(
         ("path", "content_type"),
         [
-            ("/", "text/html"),
-            ("/static/app.js", "text/javascript"),
-            ("/static/style.css", "text/css"),
+            ("/", {"text/html"}),
+            # Python asks the Windows registry, which may hold the older name.
+            ("/static/app.js", {"text/javascript", "application/javascript"}),
+            ("/static/style.css", {"text/css"}),
         ],
     )
     def test_each_asset_is_reachable(
-        self, client: TestClient, path: str, content_type: str
+        self, client: TestClient, path: str, content_type: set[str]
     ) -> None:
         response = client.get(path)
 
         assert response.status_code == 200
-        assert content_type in response.headers["content-type"]
+        assert response.headers["content-type"].partition(";")[0] in content_type
 
     def test_the_assets_live_inside_the_package(self) -> None:
         """So they ship with an install rather than only from a checkout.
@@ -182,12 +183,39 @@ class TestThePageHoldsNoInvestigationLogic:
         assert "result.detail" in code
         assert "purge" in code
 
-    def test_the_page_says_running_is_a_console_operation(
+    def test_the_page_says_the_pipeline_is_a_console_operation(
         self, index_html: str
     ) -> None:
-        """Honest about what this interface does not do, rather than offering
-        a button that silently does less."""
+        """The page runs agent mode only. It says so, or its one button would
+        pass for the whole investigation."""
         assert "osint-profiler investigate" in index_html
+
+
+class TestAgentModeOnThePage:
+    """The page offers the operator's decisions and makes none of them."""
+
+    def test_the_controls_call_the_routes_that_exist(self, app_js: str) -> None:
+        code = _without_comments(app_js)
+
+        assert "/agent`" in code
+        assert "}/resume`" in code
+        assert "/reject`" in code
+
+    def test_a_resume_sends_approvals_and_nothing_else(self, app_js: str) -> None:
+        """Limits belong to the run being continued, not to an approval."""
+        code = _without_comments(app_js)
+
+        assert "JSON.stringify({ approve })" in code
+
+    def test_no_lead_is_approved_by_default(self, app_js: str) -> None:
+        assert "checked = true" not in _without_comments(app_js)
+
+    def test_every_element_the_script_uses_is_on_the_page(
+        self, app_js: str, index_html: str
+    ) -> None:
+        used = set(re.findall(r"""\$\("([a-z-]+)"\)""", _without_comments(app_js)))
+
+        assert {name for name in used if f'id="{name}"' not in index_html} == set()
 
 
 class TestFailuresAreNotShownAsEmptyResults:
