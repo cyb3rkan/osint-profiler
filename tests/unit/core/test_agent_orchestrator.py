@@ -44,6 +44,7 @@ from osint_profiler.core.providers.ai.base import (
     EVIDENCE_CLOSE,
     EVIDENCE_OPEN,
     AIFinding,
+    AIGenerationError,
     AIRequest,
     AIResponseError,
     AIResult,
@@ -143,6 +144,14 @@ def finding(evidence_ids: list[str], **overrides: Any) -> dict[str, Any]:
 
 def conclude(*findings: dict[str, Any], summary: str = "Read one account.") -> ConverseResponse:
     return use("conclude", summary=summary, findings=list(findings))
+
+
+#: A conclude payload written as text. Its claim must not turn up anywhere.
+SECRETLY_REPORTED = "studied at a school nobody observed"
+PROSE = ConverseResponse(
+    text=json.dumps({"summary": SECRETLY_REPORTED, "findings": [finding(["ev-1"])]}),
+    usage=TokenUsage(100, 20),
+)
 
 
 def cite_first(ids: list[str]) -> ConverseResponse:
@@ -282,13 +291,53 @@ class TestStopping:
         assert result.stop is AgentStop.COMPLETED
         assert len(target.inferences) == 1
 
-    async def test_ending_without_concluding_is_said_out_loud(self, http):
-        """Otherwise it reads as a model that looked and found nothing."""
-        result, _, _ = await run(http, look(), ConverseResponse(text="All done."))
+    async def test_ending_without_concluding_is_not_a_conclusion(self, http):
+        """Found live: the model wrote its report as text, never
+        checked, and the case was closed with that text as its summary."""
+        result, target, model = await run(http, look(), PROSE, PROSE, cite_first)
+
+        assert result.stop is AgentStop.NO_CONCLUSION
+        assert "nothing was reported" in result.error
+        assert len(model.conversations) == 3, "asked once more, and no more than that"
+        assert target.status is InvestigationStatus.PAUSED
+        assert target.evidence, "what was collected is kept"
+        assert result.summary == result.final_text == ""
+        assert result.inferences == ()
+        assert target.inferences == []
+        assert SECRETLY_REPORTED not in repr((result.rounds, result.error, result.notes))
+
+        again, _, _ = await run(http, look(), cite_first, target=target)
+        assert again.stop is AgentStop.COMPLETED
+
+    async def test_one_reminder_is_enough_for_a_model_that_heeds_it(self, http):
+        result, target, model = await run(http, look(), PROSE, cite_first)
 
         assert result.stop is AgentStop.COMPLETED
-        assert result.summary == "All done."
-        assert any("without" in note for note in result.notes)
+        assert target.status is InvestigationStatus.COMPLETED
+        assert len(result.inferences) == 1
+        assert len(result.rounds) == 3, "the reminder took a round of its own"
+        reminder = model.conversations[-1].turns[-1]
+        assert isinstance(reminder, UserTurn)
+        assert "conclude" in reminder.text
+        assert SECRETLY_REPORTED not in reminder.text
+        assert len({request.system for request in model.conversations}) == 1
+
+    async def test_the_last_round_leaves_no_room_for_a_reminder(self, http):
+        result, target, model = await run(http, look(), PROSE, max_rounds=2)
+
+        assert result.stop is AgentStop.NO_CONCLUSION
+        assert len(model.conversations) == 2
+        assert target.status is InvestigationStatus.PAUSED
+
+    async def test_a_reminder_the_budget_refuses_still_leaves_the_case_open(self, http):
+        costly = replace(PROSE, usage=TokenUsage(20_000, 0))
+        budget = BudgetEngine(BudgetLimits(max_ai_tokens=21_000))
+
+        result, target, model = await run(http, look(), costly, cite_first, budget=budget)
+
+        assert result.stop is AgentStop.NO_CONCLUSION
+        assert len(model.conversations) == 2
+        assert target.status is InvestigationStatus.PAUSED
 
     async def test_a_provider_failing_midway_keeps_the_evidence_and_can_resume(self, http):
         result, target, _ = await run(http, look())
@@ -299,6 +348,23 @@ class TestStopping:
 
         again, _, _ = await run(http, look(), cite_first, target=target)
         assert again.stop is AgentStop.COMPLETED
+
+    async def test_a_failed_generation_is_retried_and_said(self, http):
+        class Stumbling(Model):
+            async def converse(self, request: ConverseRequest) -> ConverseResponse:
+                if not request.failed_attempts and len(self.conversations) == 1:
+                    raise AIGenerationError("the model's output could not be parsed")
+                return await super().converse(request)
+
+        budget = BudgetEngine(BudgetLimits(max_ai_tokens=100_000))
+        result, target, _ = await run(
+            http, model=Stumbling(look(), cite_first), budget=budget
+        )
+
+        assert result.stop is AgentStop.COMPLETED
+        assert target.status is InvestigationStatus.COMPLETED
+        assert any("1 failed generation" in note for note in result.notes)
+        assert sum(r.tokens for r in result.rounds) > result.usage.total
 
     async def test_no_provider_leaves_the_investigation_as_it_was(self, http):
         target = case()
@@ -498,6 +564,51 @@ class TestFindings:
         assert result.stop is AgentStop.COMPLETED
         assert len(target.inferences) == 1, "a critique marks a claim, it does not remove it"
         assert budget.spend.cost == pytest.approx(1.0), "two turns and the review"
+
+    async def test_the_instructions_say_that_seeds_are_not_evidence(self, http):
+        school = Seed(id="s4", seed_type=SeedType.SCHOOL, value="Example Lisesi")
+        _, _, model = await run(
+            http, look(), cite_first, target=case([*strong_seeds(), school])
+        )
+
+        (system,) = {request.system for request in model.conversations}
+        assert "unverified input, not evidence" in system
+        assert "unless evidence you cite shows it" in system
+        assert school.value not in system
+
+    async def test_the_critic_flags_a_seed_presented_as_observed(self, http):
+        """Found live: the school the operator had typed in was reported as
+        something the GitHub account says. No page had mentioned it."""
+        school = "Example Lisesi"
+        claim = f"The GitHub account erkanx99 states that its owner attended {school}"
+
+        class Literal(Model):
+            """Objects to a claim naming the school when no evidence does."""
+
+            async def analyze(self, request: AIRequest) -> AIResult:
+                shown = " ".join(item.normalized_value for item in request.evidence)
+                self.default_findings = [
+                    AIFinding(f"{said}: no school is named", (request.evidence[0].id,), 0.9)
+                    for said in request.claims
+                    if school in said and school not in shown
+                ]
+                return await super().analyze(request)
+
+        model = Literal(
+            look(), lambda ids: conclude(finding(ids[:1]), finding(ids[:1], finding=claim))
+        )
+        seeds = [*strong_seeds(), Seed(id="s4", seed_type=SeedType.SCHOOL, value=school)]
+
+        result, target, _ = await run(http, model=model, target=case(seeds))
+
+        (asked,) = model.calls
+        assert set(asked.claims) == {claim, "The account describes a security engineer"}
+        assert asked.render_evidence().count(school) == 1, "in the claim, and not as evidence"
+        assert result.critic is not None
+        assert [(c.claim, c.defect) for c in result.critic.critiques] == [
+            (claim, Defect.UNSUPPORTED)
+        ]
+        assert len(target.inferences) == 2, "flagged, not removed"
 
     async def test_a_claim_reaches_the_critic_as_data(self, http):
         """The model wrote it after reading a stranger's page, so it may be

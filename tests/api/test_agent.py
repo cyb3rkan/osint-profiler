@@ -16,6 +16,8 @@ from fastapi.testclient import TestClient
 
 from osint_profiler.api import create_app
 from osint_profiler.core.investigation import agent_session
+from osint_profiler.core.providers.ai.conversation import ConverseResponse
+from osint_profiler.core.providers.ai.mock import MockAIProvider
 from osint_profiler.core.storage.sqlite import SQLiteStore
 from tests.unit._agent_run import Overreaching, fetched, stubbed_github
 
@@ -67,6 +69,25 @@ def start(client: TestClient, case: str, **body: Any) -> dict[str, Any]:
 def lead(session: dict[str, Any], target: str) -> dict[str, Any]:
     (found,) = [item for item in session["leads"] if item["target"] == target]
     return dict(found)
+
+
+class TestAModelThatNeverReports:
+    def test_the_case_stays_paused_and_its_text_is_not_returned(
+        self, client: TestClient, case: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        prose = ConverseResponse(text="UNCHECKED")
+        monkeypatch.setattr(
+            agent_session, "build_provider", lambda name: MockAIProvider(script=[prose, prose])
+        )
+
+        session = start(client, case)
+
+        (run,) = session["runs"]
+        assert session["status"] == run["ended_in"] == "paused"
+        assert run["stop"] == "no_conclusion"
+        assert "nothing was reported" in run["error"]
+        assert run["summary"] == ""
+        assert "UNCHECKED" not in str(session)
 
 
 class TestARun:

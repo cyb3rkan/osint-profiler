@@ -50,7 +50,8 @@ class AgentRound:
 
     #: Counted from 1, matching `AgentStep.index`.
     index: int
-    #: What the model wrote beside its calls. Never its hidden reasoning (§38).
+    #: What the model wrote beside its calls. Never its hidden reasoning (§38),
+    #: nor text written instead of a call, which nothing has checked.
     reasoning: str
     actions: tuple[AgentAction, ...]
     #: Evidence that was new to the investigation.
@@ -70,7 +71,8 @@ class AgentInvestigationResult(AgentRunResult):
     """
 
     rounds: tuple[AgentRound, ...] = ()
-    #: The model's closing words. Prose, not a finding: it cites nothing.
+    #: What the model said through `conclude`. Prose, not a finding: it cites
+    #: nothing. Empty when it never concluded.
     summary: str = ""
     #: What this run concluded. Also added to the investigation.
     inferences: tuple[Inference, ...] = ()
@@ -91,6 +93,8 @@ def actions_of(step: AgentStep) -> tuple[AgentAction, ...]:
 
 
 def reasoning_of(step: AgentStep) -> str:
+    if not step.tool_calls:
+        return "(called no tool; what the model wrote instead is not kept)"
     return flatten(step.text, MAX_REASONING_LENGTH)
 
 

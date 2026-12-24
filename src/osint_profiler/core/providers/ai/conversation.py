@@ -172,6 +172,8 @@ class ConverseRequest:
     turns: tuple[Turn, ...]
     tools: tuple[ToolSpec, ...] = ()
     max_output_tokens: int = 4_000
+    #: As on `AIRequest`.
+    failed_attempts: int = 0
 
     def __post_init__(self) -> None:
         if not self.system.strip():

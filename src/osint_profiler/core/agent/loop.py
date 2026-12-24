@@ -7,7 +7,9 @@ produces system text, which is §39 as structure rather than as care.
 
 **The loop always ends.** `max_steps` bounds model calls, and running out is
 reported as its own outcome. An agent cut off mid-investigation must not look
-like one that finished and had little to say.
+like one that finished and had little to say. The same goes for one that stops
+without using the tool meant for reporting: it is told once, and then the run
+ends as not concluded. What it wrote instead is never read for findings.
 
 **What was spent is never lost.** Failures come back as a value carrying the
 steps already taken, because those tokens were billed and §29 has to count
@@ -22,13 +24,15 @@ from __future__ import annotations
 import asyncio
 from collections import Counter
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
 from osint_profiler.core.agent.tools import Tool
 from osint_profiler.core.budget.engine import BudgetEngine
 from osint_profiler.core.budget.model import Resource
 from osint_profiler.core.providers.ai.base import (
+    MAX_GENERATION_RETRIES,
+    AIGenerationError,
     AIProvider,
     AIProviderError,
     AIProviderUnavailableError,
@@ -37,6 +41,7 @@ from osint_profiler.core.providers.ai.base import (
 from osint_profiler.core.providers.ai.conversation import (
     TOOL_RESULT_CLOSE,
     TOOL_RESULT_OPEN,
+    AssistantTurn,
     ConverseRequest,
     ConverseResponse,
     StopReason,
@@ -69,12 +74,23 @@ private family circumstances. These are outside this platform's scope.
 """
 
 
+#: Sent once to a model that ends its turn without reporting. Fixed text, with
+#: only the name of a platform tool in it.
+_REMINDER = """\
+You ended your turn without calling {tool}, so nothing has been reported. Text \
+outside that tool is not read. Call {tool} now. If there is nothing to report, \
+report that with it.
+"""
+
+
 class AgentStop(StrEnum):
     """How a run ended. Only COMPLETED means the model finished."""
 
     COMPLETED = "completed"
     #: The seeds could not support an identity, so the model was never asked.
     GATE_CLOSED = "gate_closed"
+    #: The model ended its turn and never reported through the tool for it.
+    NO_CONCLUSION = "no_conclusion"
     MAX_STEPS = "max_steps"
     #: The budget refused the next model call before it was made.
     BUDGET_EXHAUSTED = "budget_exhausted"
@@ -108,6 +124,9 @@ class AgentRunResult:
     stop: AgentStop
     steps: tuple[AgentStep, ...]
     error: str = ""
+    #: Model calls whose output the vendor could not use. Charged to the budget
+    #: at an estimate, and in neither `usage` nor `cost`, which are reported.
+    failed_generations: int = 0
 
     @property
     def completed(self) -> bool:
@@ -176,9 +195,16 @@ class AgentLoop:
         turns: list[Turn] = [UserTurn(task)]
         steps: list[AgentStep] = []
         calls_made: Counter[str] = Counter()
+        reporter = next((tool.name for tool in self.tools if tool.ends_run), None)
+        reminded = False
+        unreported = f"the model ended its turn without calling {reporter}; nothing was reported"
+
+        failures = 0
 
         def finish(stop: AgentStop, error: str = "") -> AgentRunResult:
-            return AgentRunResult(stop=stop, steps=tuple(steps), error=error)
+            return AgentRunResult(
+                stop=stop, steps=tuple(steps), error=error, failed_generations=failures
+            )
 
         for index in range(1, self.max_steps + 1):
             request = ConverseRequest(
@@ -188,10 +214,25 @@ class AgentLoop:
                 max_output_tokens=self.max_output_tokens,
             )
             refusal = self._refusal(request)
+            if refusal and steps and steps[-1].stop_reason is StopReason.END_TURN:
+                # Refused only the reminder. The run had already ended.
+                return finish(AgentStop.NO_CONCLUSION, f"{unreported} ({refusal})")
             if refusal:
                 return finish(AgentStop.BUDGET_EXHAUSTED, refusal)
             try:
-                response = await self.provider.converse(request)
+                while True:
+                    try:
+                        response = await self.provider.converse(request)
+                        break
+                    except AIGenerationError as exc:
+                        failures += 1
+                        self._charge_failure(request)
+                        if request.failed_attempts >= MAX_GENERATION_RETRIES:
+                            raise
+                        request = replace(request, failed_attempts=request.failed_attempts + 1)
+                        refusal = self._refusal(request)
+                        if refusal:
+                            return finish(AgentStop.FAILED, f"{exc}; not retried: {refusal}")
             except AIProviderUnavailableError as exc:
                 return finish(AgentStop.UNAVAILABLE, str(exc))
             except AIProviderError as exc:
@@ -227,7 +268,19 @@ class AgentLoop:
             if finished:
                 return finish(AgentStop.COMPLETED)
             if response.stop_reason is StopReason.END_TURN:
-                return finish(AgentStop.COMPLETED)
+                if reporter is None:
+                    return finish(AgentStop.COMPLETED)
+                if reminded or index == self.max_steps:
+                    return finish(AgentStop.NO_CONCLUSION, unreported)
+                reminded = True
+                # A call that was not run has no result, and may not be replayed.
+                said = (
+                    AssistantTurn(response.text) if response.tool_calls else response.as_turn()
+                )
+                if said.text or said.raw:
+                    turns.append(said)
+                turns.append(UserTurn(_REMINDER.format(tool=reporter)))
+                continue
             if response.stop_reason in _ABNORMAL:
                 return finish(
                     _ABNORMAL[response.stop_reason],
@@ -257,6 +310,15 @@ class AgentLoop:
             return ""
         self.budget.refuse()
         return decision.reason
+
+    def _charge_failure(self, request: ConverseRequest) -> None:
+        """Charge a failed generation at its full estimate: nobody states its usage."""
+        if self.budget is not None:
+            self.budget.record(
+                Resource.AI_TOKENS,
+                request.estimated_tokens(),
+                cost=self.provider.estimated_converse_cost(request) or None,
+            )
 
     async def _execute(self, call: ToolCall, calls_made: Counter[str]) -> ToolOutput:
         """Run one call. Always returns an output: every call needs an answer."""

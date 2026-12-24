@@ -121,6 +121,10 @@ you are after. Give each call a reason.
 9. Finish by calling conclude. Report only what the evidence you were shown \
 supports, and cite its ids. Do so before the rounds run out; a refused call \
 will be refused again.
+10. What the operator supplied about the subjects is unverified input, not \
+evidence, and so is anything marked (supplied) in the state of the case. Never \
+report it as observed, or as something an account or page says, unless \
+evidence you cite shows it.
 """
 
 
@@ -309,21 +313,20 @@ class AgentInvestigationOrchestrator:
         critic.record_on(investigation)
         self._settle(investigation, outcome, leads)
 
-        concluded = bool(outcome.steps) and any(
-            action.tool == conclude.name and action.outcome == "ok"
-            for action in observer.rounds[-1].actions
-        )
         notes = [f"{len(leads.items)} lead(s) await the operator"] if leads.items else []
-        if outcome.completed and not concluded:
-            # Otherwise this reads as a model that looked and found nothing.
-            notes.append("the model stopped without reporting findings through conclude")
+        if outcome.failed_generations:
+            notes.append(
+                f"{outcome.failed_generations} failed generation(s), each charged at "
+                "the estimate for a full call"
+            )
 
         return AgentInvestigationResult(
             stop=outcome.stop,
             steps=outcome.steps,
             error=outcome.error,
+            failed_generations=outcome.failed_generations,
             rounds=tuple(observer.rounds),
-            summary=conclude.summary or outcome.final_text,
+            summary=conclude.summary,
             inferences=tuple(conclude.inferences),
             rejected=tuple(conclude.rejected),
             leads=leads.items,

@@ -203,6 +203,38 @@ class TestARun:
         assert "\x1b" not in result.output
 
 
+class TestAModelThatNeverReports:
+    PROSE = ConverseResponse(text='{"summary": "UNCHECKED", "findings": []}')
+
+    def test_it_is_not_called_a_conclusion_and_can_be_resumed(
+        self, monkeypatch: pytest.MonkeyPatch, strong: str, database: Path
+    ) -> None:
+        scripted(monkeypatch, self.PROSE, self.PROSE)
+
+        result = start(strong)
+        output = flat(result.output)
+
+        assert result.exit_code == 2
+        assert "the model reported nothing" in output
+        assert "nothing was reported" in output
+        assert "ended in paused" in output
+        assert "concluded" not in output
+        assert "summary" not in output
+        assert "UNCHECKED" not in output
+        assert f"--agent --resume {strong}" in output
+        store = SQLiteStore(database)
+        session = store.agent_sessions.get(strong)
+        assert session is not None
+        assert session.runs[0].stop == "no_conclusion"
+        assert "UNCHECKED" not in session.model_dump_json()
+
+        scripted(monkeypatch, calling(CONCLUDE))
+        again = agent("--resume", strong)
+
+        assert again.exit_code == 0, again.output
+        assert "the model concluded" in flat(again.output)
+
+
 class TestApproval:
     def test_only_the_approved_subject_is_fetched_on_resuming(
         self, strong: str, database: Path, github: respx.MockRouter

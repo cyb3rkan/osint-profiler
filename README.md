@@ -167,6 +167,10 @@ ceiling in force now: `OSINT_MAX_COST`, or the lower `--max-cost` the run was
 started with. Once it is spent, the case stays paused until you pass a higher
 `--max-cost` with `--resume`.
 
+A model that stops without reporting is reminded once. If it still reports nothing, the
+run ends as `no_conclusion` and the case stays paused, so you can resume it. What it
+wrote instead is not kept.
+
 ## Docker
 
 ```bash

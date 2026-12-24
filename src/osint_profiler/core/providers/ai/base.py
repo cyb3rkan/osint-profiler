@@ -101,6 +101,20 @@ class AIResponseError(AIProviderError):
     """
 
 
+class AIGenerationError(AIResponseError):
+    """Raised when the model ran and the vendor could not use what it wrote.
+
+    The request itself was fine, so the caller may repeat it, up to
+    `MAX_GENERATION_RETRIES` times and with `failed_attempts` raised. The
+    caller does that and not the provider, because it is the caller that
+    holds the budget: each failure is charged and each retry has to fit.
+    """
+
+
+#: How often a request may be repeated after an `AIGenerationError`.
+MAX_GENERATION_RETRIES = 2
+
+
 class FindingType(StrEnum):
     """What kind of statement a model made.
 
@@ -185,6 +199,9 @@ class AIRequest:
     #: Zero by default: the same evidence should produce the same reading, and
     #: an analyst that varies run to run cannot be verified.
     temperature: float = 0.0
+    #: How often this same request has ended in an `AIGenerationError`. A
+    #: provider may vary its sampling by it, so that asking again can help.
+    failed_attempts: int = 0
 
     def __post_init__(self) -> None:
         if not self.instructions.strip():

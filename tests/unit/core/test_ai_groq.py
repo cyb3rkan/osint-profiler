@@ -24,7 +24,7 @@ from osint_profiler.core.agent import (
     EchoTool,
 )
 from osint_profiler.core.budget.engine import BudgetEngine
-from osint_profiler.core.budget.model import BudgetLimits
+from osint_profiler.core.budget.model import BudgetLimits, Resource
 from osint_profiler.core.investigation.service import InvestigationService
 from osint_profiler.core.models import (
     Confidence,
@@ -58,6 +58,7 @@ from osint_profiler.core.providers.ai.conversation import (
 )
 from osint_profiler.core.providers.ai.factory import build_ai_service, build_registry
 from osint_profiler.core.providers.ai.groq import API_URL, DEFAULT_MODEL, GroqProvider
+from osint_profiler.core.providers.ai.service import AIService
 
 pytestmark = pytest.mark.unit
 
@@ -500,6 +501,175 @@ class TestFailures:
         api.side_effect = [httpx.Response(200, json=body)]
 
         assert (await GroqProvider().converse(request())).usage == TokenUsage(0, 0)
+
+
+LEAKED = "text the model half wrote"
+
+
+def failed_generation(
+    code: str | None = "tool_use_failed", generation: Any = LEAKED, **extra: Any
+) -> httpx.Response:
+    error = {
+        "message": f"Parsing failed: {LEAKED}",
+        "type": "invalid_request_error",
+        "code": code,
+        "failed_generation": generation,
+        **extra,
+    }
+    return httpx.Response(400, json={"error": {k: v for k, v in error.items() if v is not None}})
+
+
+def finishing() -> httpx.Response:
+    return reply(content="ok")
+
+
+class TestFailedGenerations:
+    """The request was fine and the model's output was not, so asking again helps."""
+
+    @staticmethod
+    def loop(budget: BudgetEngine | None = None) -> AgentLoop:
+        return AgentLoop(provider=GroqProvider(), tools=(EchoTool(),), budget=budget)
+
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            failed_generation(),
+            failed_generation(code=None),
+            failed_generation(code=None, generation={"reason": "not JSON"}),
+            failed_generation(code=None, generation=""),
+            failed_generation(code="json_validate_failed", generation=None),
+            failed_generation(code="output_parse_failed", generation=None),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_it_is_asked_again_a_little_less_deterministically(
+        self, api: respx.Route, waits: list[float], failure: httpx.Response
+    ) -> None:
+        """At temperature 0 the same request would likely fail the same way."""
+        api.side_effect = [failure, failure, finishing()]
+
+        result = await self.loop().run(instructions="Go.", task="t")
+
+        assert result.stop is AgentStop.COMPLETED
+        assert result.failed_generations == 2
+        assert [sent(api, i)["temperature"] for i in range(3)] == [0.0, 0.2, 0.4]
+        first, *others = [{**sent(api, i), "temperature": 0} for i in range(3)]
+        assert all(other == first for other in others), "nothing else may change"
+        assert LEAKED not in str(others)
+        assert waits == []
+
+    @pytest.mark.asyncio
+    async def test_the_next_step_starts_from_zero_again(self, api: respx.Route) -> None:
+        api.side_effect = [failed_generation(), reply(call({"text": "a"})), finishing()]
+
+        await self.loop().run(instructions="Go.", task="t")
+
+        assert [sent(api, i)["temperature"] for i in range(3)] == [0.0, 0.2, 0.0]
+
+    @pytest.mark.asyncio
+    async def test_it_gives_up_after_two_retries_without_repeating_the_output(
+        self, api: respx.Route, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        caplog.set_level("DEBUG")
+        api.side_effect = lambda _: failed_generation()
+
+        result = await self.loop().run(instructions="Go.", task="t")
+
+        assert result.stop is AgentStop.FAILED
+        assert api.call_count == 3
+        assert "could not be parsed" in result.error
+        assert LEAKED not in repr(result)
+        assert LEAKED not in caplog.text
+
+    @pytest.mark.parametrize(
+        "response",
+        [
+            httpx.Response(400, json={"error": {"message": "failed_generation: no"}}),
+            httpx.Response(400, json={"error": {"message": "x", "code": "model_not_found"}}),
+            httpx.Response(400, json={"error": "failed_generation"}),
+            httpx.Response(400, text="Parsing failed"),
+            httpx.Response(500, json={"error": {"message": "x", "failed_generation": "y"}}),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_any_other_failure_is_final(
+        self, api: respx.Route, response: httpx.Response
+    ) -> None:
+        api.side_effect = [response]
+
+        result = await self.loop().run(instructions="Go.", task="t")
+
+        assert result.stop is AgentStop.FAILED
+        assert api.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_each_failure_is_charged_at_the_full_estimate(self, api: respx.Route) -> None:
+        """The error states no usage, and the tokens may well be billed."""
+        api.side_effect = [failed_generation(), finishing()]
+        budget = BudgetEngine(BudgetLimits(max_ai_tokens=100_000, max_cost=1.0))
+        loop = self.loop(budget)
+
+        result = await loop.run(instructions="Go.", task="t")
+
+        asked = ConverseRequest(
+            system=sent(api, 0)["messages"][0]["content"],
+            turns=(UserTurn("t"),),
+            tools=(EchoTool().spec(),),
+            max_output_tokens=loop.max_output_tokens,
+        )
+        assert budget.spend.of(Resource.AI_TOKENS) == asked.estimated_tokens() + 150
+        assert budget.spend.cost == pytest.approx(
+            GroqProvider().estimated_converse_cost(asked) + result.cost
+        )
+
+    @pytest.mark.asyncio
+    async def test_no_retry_is_made_that_the_budget_cannot_cover(self, api: respx.Route) -> None:
+        api.side_effect = [failed_generation(), finishing()]
+        budget = BudgetEngine(BudgetLimits(max_ai_tokens=6_000))
+
+        result = await self.loop(budget).run(instructions="Go.", task="t")
+
+        assert api.call_count == 1
+        # Not `budget_exhausted`, which would close a case for good.
+        assert result.stop is AgentStop.FAILED
+        assert "could not be parsed" in result.error
+        assert "not retried: AI token limit reached" in result.error
+        assert budget.spend.refusals == 1
+
+    @pytest.mark.asyncio
+    async def test_a_single_question_is_retried_and_charged_the_same_way(
+        self, api: respx.Route
+    ) -> None:
+        answer = reply(call({"findings": []}, name=FINDINGS_TOOL_NAME))
+        api.side_effect = [failed_generation(), answer]
+        budget = BudgetEngine(BudgetLimits(max_ai_tokens=100_000, max_cost=1.0))
+        asked = AIRequest(instructions="Read it.")
+
+        service = AIService(registry=build_registry(), budget=budget, preferred="groq")
+        outcome = await service.analyze(asked)
+
+        assert outcome.succeeded
+        assert [sent(api, i)["temperature"] for i in range(2)] == [0.0, 0.2]
+        assert (
+            budget.spend.of(Resource.AI_TOKENS) == GroqProvider().estimated_tokens(asked) + 150
+        )
+
+    @pytest.mark.parametrize(("tokens", "calls"), [(100_000, 3), (3_000, 1)])
+    @pytest.mark.asyncio
+    async def test_a_single_question_gives_up_too(
+        self, api: respx.Route, tokens: int, calls: int
+    ) -> None:
+        api.side_effect = lambda _: failed_generation()
+        budget = BudgetEngine(BudgetLimits(max_ai_tokens=tokens))
+
+        service = AIService(registry=build_registry(), budget=budget, preferred="groq")
+        outcome = await service.analyze(AIRequest(instructions="Read it."))
+
+        assert api.call_count == calls
+        assert not outcome.succeeded
+        assert not outcome.refused_by_budget, "one call was made, and it failed"
+        assert "could not be parsed" in outcome.error
+        assert LEAKED not in outcome.error
 
 
 class TestRateLimits:

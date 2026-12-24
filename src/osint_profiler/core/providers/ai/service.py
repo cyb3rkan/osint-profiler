@@ -29,12 +29,14 @@ hide that. Cost control is the budget's job.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from osint_profiler.core.budget.engine import BudgetEngine
 from osint_profiler.core.budget.model import Resource
 from osint_profiler.core.providers.ai.base import (
+    MAX_GENERATION_RETRIES,
     AIFinding,
+    AIGenerationError,
     AIProvider,
     AIProviderError,
     AIProviderUnavailableError,
@@ -141,20 +143,31 @@ class AIService:
         if provider is None:
             return AIOutcome(unavailable=True)
 
-        decision = self._afford(provider, request)
-        if decision is not None:
-            return decision
-
-        try:
-            result = await provider.analyze(request)
-        except AIProviderUnavailableError as exc:
-            # Available at selection time, gone by call time — a key revoked
-            # mid-run, say. Reported as unavailable rather than as a failure.
-            return AIOutcome(unavailable=True, error=str(exc))
-        except AIProviderError as exc:
-            return AIOutcome(error=str(exc))
-        except Exception as exc:
-            return AIOutcome(error=f"{type(exc).__name__}: {exc}")
+        failure = ""
+        while True:
+            refused = self._afford(provider, request)
+            if refused is not None:
+                # A retry that was refused leaves a call that failed.
+                if failure:
+                    return AIOutcome(error=f"{failure}; not retried: {refused.error}")
+                return refused
+            try:
+                result = await provider.analyze(request)
+                break
+            except AIGenerationError as exc:
+                failure = str(exc)
+                self._charge_failure(provider, request)
+                if request.failed_attempts >= MAX_GENERATION_RETRIES:
+                    return AIOutcome(error=failure)
+                request = replace(request, failed_attempts=request.failed_attempts + 1)
+            except AIProviderUnavailableError as exc:
+                # Available at selection time, gone by call time — a key revoked
+                # mid-run, say. Reported as unavailable rather than as a failure.
+                return AIOutcome(unavailable=True, error=str(exc))
+            except AIProviderError as exc:
+                return AIOutcome(error=str(exc))
+            except Exception as exc:
+                return AIOutcome(error=f"{type(exc).__name__}: {exc}")
 
         self._record(result)
         return AIOutcome(result=result)
@@ -187,6 +200,15 @@ class AIService:
 
         self.budget.refuse()
         return AIOutcome(refused_by_budget=True, error=decision.reason)
+
+    def _charge_failure(self, provider: AIProvider, request: AIRequest) -> None:
+        """Charge a failed generation at its full estimate: nobody states its usage."""
+        if self.budget is not None:
+            self.budget.record(
+                Resource.AI_TOKENS,
+                provider.estimated_tokens(request),
+                cost=provider.estimated_cost(request),
+            )
 
     def _record(self, result: AIResult) -> None:
         """Record what the call actually cost.

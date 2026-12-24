@@ -34,6 +34,7 @@ from osint_profiler.core.agent import (
 )
 from osint_profiler.core.agent.orchestrator import DEFAULT_MAX_ROUNDS
 from osint_profiler.core.budget.engine import BudgetEngine
+from osint_profiler.core.budget.model import Resource
 from osint_profiler.core.budget.profiles import limits_for
 from osint_profiler.core.collectors.base import CollectorContext
 from osint_profiler.core.engagement.service import EngagementService
@@ -421,7 +422,8 @@ def _record(
         critic=result.critic.describe() if result.critic else "",
         critiques=[c.describe() for c in result.critic.critiques] if result.critic else [],
         notes=notes,
-        tokens=result.usage.total + (result.critic.tokens if result.critic else 0),
+        # What the budget counted: failed generations are in it, at an estimate.
+        tokens=int(budget.spend.of(Resource.AI_TOKENS)),
         cost=budget.spend.cost - spent_before,
         max_cost=budget.limits.max_cost,
         spent_before=spent_before,

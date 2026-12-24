@@ -110,6 +110,31 @@ async def run(
     return await loop.run(instructions="Answer briefly.", task="Say hello."), provider
 
 
+class EndingTool(StubTool):
+    name = "report"
+    ends_run = True
+
+
+@ASYNC
+class TestARunThatMustBeReported:
+    async def test_a_call_named_without_stopping_for_it_is_not_replayed_unanswered(self):
+        """Vendors reject a conversation in which a call has no result."""
+        odd = ConverseResponse(text="done", tool_calls=(call(name="report"),))
+
+        result, provider = await run([odd, wants(call(name="report"))], EndingTool("ok"))
+
+        assert result.stop is AgentStop.COMPLETED
+        said = provider.conversations[-1].turns[1]
+        assert said == AssistantTurn(text="done")
+
+    async def test_an_empty_turn_is_not_replayed(self):
+        """An assistant message with nothing in it is refused by some vendors."""
+        result, provider = await run([says(""), wants(call(name="report"))], EndingTool("ok"))
+
+        assert result.stop is AgentStop.COMPLETED
+        assert all(isinstance(turn, UserTurn) for turn in provider.conversations[-1].turns)
+
+
 @ASYNC
 class TestTheLoop:
     async def test_one_tool_call_then_an_answer(self):
