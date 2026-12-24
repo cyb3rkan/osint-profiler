@@ -102,6 +102,10 @@ The page can run agent mode (below), show its trace and take your decisions on
 the leads it left. The full seven-phase pipeline stays a console operation
 (`osint-profiler investigate`), and the page says so.
 
+It answers only requests addressed to `localhost`, `127.0.0.1` or `[::1]`, so a
+web page cannot reach it by pointing its own domain here. To use another name or
+address, list its origin in `OSINT_API_ALLOWED_ORIGINS`.
+
 **The server has no authentication.** It binds to loopback by default, and
 anyone who can reach the port can read every investigation in the configured
 database. Binding elsewhere prints a warning; put it behind an authenticating

@@ -13,6 +13,10 @@ same origin, so it needs no cross-origin grant. Opening CORS is therefore a
 deliberate act by an operator who has a reason, configured through
 `OSINT_API_ALLOWED_ORIGINS`, never a convenience left on.
 
+**It answers only to its own names.** Neither of the above survives DNS
+rebinding, where a hostile page makes its own domain resolve to this machine.
+`HostGuard` refuses any Host that is not loopback or an allowed origin's.
+
 **Unhandled exceptions do not describe themselves.** §55 established that a
 traceback leaks the installation's own paths; over HTTP it would travel
 further than a terminal. The client gets a request id, the operator gets the
@@ -32,6 +36,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from osint_profiler import __version__
+from osint_profiler.api.host_guard import HostGuard, hosts_of
 from osint_profiler.api.routes import agent, engagements, investigations, reports
 from osint_profiler.config import get_settings
 
@@ -73,6 +78,8 @@ def create_app() -> FastAPI:
             allow_methods=["GET", "POST", "DELETE"],
             allow_headers=["Content-Type"],
         )
+    # Added last so it runs first, before CORS answers a preflight.
+    app.add_middleware(HostGuard, allowed=hosts_of(origins))
 
     app.include_router(engagements.router)
     app.include_router(investigations.router)
