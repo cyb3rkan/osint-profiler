@@ -178,6 +178,45 @@ class TestGeneralRules:
         with pytest.raises(SeedValidationError, match="required"):
             normalize_seed(SeedType.CITY, "   ")
 
+    @pytest.mark.parametrize(
+        ("seed_type", "value"),
+        [
+            (SeedType.CITY, "<şehrin>"),
+            (SeedType.CITY, "  < şehrin > "),
+            (SeedType.CITY, "{city}"),
+            (SeedType.COMPANY, "{{ company }}"),
+            (SeedType.SCHOOL, "${SCHOOL}"),
+            (SeedType.FULL_NAME, "<ad> <soyad>"),
+            (SeedType.FULL_NAME, "Erkan <soyad>"),
+            (SeedType.USERNAME, "<username>"),
+            (SeedType.EMAIL, "<ad>@example.com"),
+            (SeedType.DOMAIN, "<domain>"),
+            (SeedType.WEBSITE, "https://github.com/<kullanıcı>"),
+        ],
+    )
+    def test_a_template_value_is_rejected(self, seed_type: SeedType, value: str) -> None:
+        """One was stored as a city and helped to open the gate."""
+        with pytest.raises(SeedValidationError, match="placeholder"):
+            normalize_seed(seed_type, value)
+
+    @pytest.mark.parametrize(
+        ("seed_type", "value"),
+        [
+            (SeedType.FULL_NAME, "Çağrı Öğüt Işık"),
+            (SeedType.FULL_NAME, "Erkan Şahin Jr."),
+            (SeedType.CITY, "Şehirköy"),
+            (SeedType.CITY, "Elazığ (Merkez)"),
+            (SeedType.CITY, "City"),
+            (SeedType.COMPANY, "I <3 Kebap"),
+            (SeedType.COMPANY, "A > B Yazılım"),
+            (SeedType.COMPANY, "Şirket {Holding} A.Ş."),
+            (SeedType.COMPANY, "[x] Labs"),
+            (SeedType.WEBSITE, "https://example.com/a?b=1&c={d}"),
+        ],
+    )
+    def test_a_real_value_is_not_taken_for_one(self, seed_type: SeedType, value: str) -> None:
+        assert normalize_seed(seed_type, value) == value
+
     def test_oversized_value_is_rejected(self) -> None:
         with pytest.raises(SeedValidationError, match="exceeds"):
             normalize_seed(SeedType.FULL_NAME, "x" * (MAX_SEED_LENGTH + 1))
