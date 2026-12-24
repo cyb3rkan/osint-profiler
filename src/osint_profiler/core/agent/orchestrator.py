@@ -308,21 +308,14 @@ class AgentInvestigationOrchestrator:
         )
         self._settle(investigation, outcome, leads)
 
-        concluded = bool(outcome.steps) and any(
-            action.tool == conclude.name and action.outcome == "ok"
-            for action in observer.rounds[-1].actions
-        )
         notes = [f"{len(leads.items)} lead(s) await the operator"] if leads.items else []
-        if outcome.completed and not concluded:
-            # Otherwise this reads as a model that looked and found nothing.
-            notes.append("the model stopped without reporting findings through conclude")
 
         return AgentInvestigationResult(
             stop=outcome.stop,
             steps=outcome.steps,
             error=outcome.error,
             rounds=tuple(observer.rounds),
-            summary=conclude.summary or outcome.final_text,
+            summary=conclude.summary,
             inferences=tuple(conclude.inferences),
             rejected=tuple(conclude.rejected),
             leads=leads.items,

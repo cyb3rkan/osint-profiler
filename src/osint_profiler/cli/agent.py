@@ -34,6 +34,7 @@ console = make_console()
 _STOP_LABEL: dict[AgentStop, tuple[str, str]] = {
     AgentStop.COMPLETED: ("the model concluded", "green"),
     AgentStop.GATE_CLOSED: ("seeds too weak to proceed", "yellow"),
+    AgentStop.NO_CONCLUSION: ("the model reported nothing", "yellow"),
     AgentStop.MAX_STEPS: ("out of rounds", "yellow"),
     AgentStop.BUDGET_EXHAUSTED: ("budget exhausted", "yellow"),
     AgentStop.TRUNCATED: ("the model's answer was cut off", "yellow"),

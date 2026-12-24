@@ -145,6 +145,14 @@ def conclude(*findings: dict[str, Any], summary: str = "Read one account.") -> C
     return use("conclude", summary=summary, findings=list(findings))
 
 
+#: A conclude payload written as text. Its claim must not turn up anywhere.
+SECRETLY_REPORTED = "studied at a school nobody observed"
+PROSE = ConverseResponse(
+    text=json.dumps({"summary": SECRETLY_REPORTED, "findings": [finding(["ev-1"])]}),
+    usage=TokenUsage(100, 20),
+)
+
+
 def cite_first(ids: list[str]) -> ConverseResponse:
     return conclude(finding(ids[:1]))
 
@@ -282,13 +290,53 @@ class TestStopping:
         assert result.stop is AgentStop.COMPLETED
         assert len(target.inferences) == 1
 
-    async def test_ending_without_concluding_is_said_out_loud(self, http):
-        """Otherwise it reads as a model that looked and found nothing."""
-        result, _, _ = await run(http, look(), ConverseResponse(text="All done."))
+    async def test_ending_without_concluding_is_not_a_conclusion(self, http):
+        """Found live: the model wrote its report as text, never
+        checked, and the case was closed with that text as its summary."""
+        result, target, model = await run(http, look(), PROSE, PROSE, cite_first)
+
+        assert result.stop is AgentStop.NO_CONCLUSION
+        assert "nothing was reported" in result.error
+        assert len(model.conversations) == 3, "asked once more, and no more than that"
+        assert target.status is InvestigationStatus.PAUSED
+        assert target.evidence, "what was collected is kept"
+        assert result.summary == result.final_text == ""
+        assert result.inferences == ()
+        assert target.inferences == []
+        assert SECRETLY_REPORTED not in repr((result.rounds, result.error, result.notes))
+
+        again, _, _ = await run(http, look(), cite_first, target=target)
+        assert again.stop is AgentStop.COMPLETED
+
+    async def test_one_reminder_is_enough_for_a_model_that_heeds_it(self, http):
+        result, target, model = await run(http, look(), PROSE, cite_first)
 
         assert result.stop is AgentStop.COMPLETED
-        assert result.summary == "All done."
-        assert any("without" in note for note in result.notes)
+        assert target.status is InvestigationStatus.COMPLETED
+        assert len(result.inferences) == 1
+        assert len(result.rounds) == 3, "the reminder took a round of its own"
+        reminder = model.conversations[-1].turns[-1]
+        assert isinstance(reminder, UserTurn)
+        assert "conclude" in reminder.text
+        assert SECRETLY_REPORTED not in reminder.text
+        assert len({request.system for request in model.conversations}) == 1
+
+    async def test_the_last_round_leaves_no_room_for_a_reminder(self, http):
+        result, target, model = await run(http, look(), PROSE, max_rounds=2)
+
+        assert result.stop is AgentStop.NO_CONCLUSION
+        assert len(model.conversations) == 2
+        assert target.status is InvestigationStatus.PAUSED
+
+    async def test_a_reminder_the_budget_refuses_still_leaves_the_case_open(self, http):
+        costly = replace(PROSE, usage=TokenUsage(20_000, 0))
+        budget = BudgetEngine(BudgetLimits(max_ai_tokens=21_000))
+
+        result, target, model = await run(http, look(), costly, cite_first, budget=budget)
+
+        assert result.stop is AgentStop.NO_CONCLUSION
+        assert len(model.conversations) == 2
+        assert target.status is InvestigationStatus.PAUSED
 
     async def test_a_provider_failing_midway_keeps_the_evidence_and_can_resume(self, http):
         result, target, _ = await run(http, look())
