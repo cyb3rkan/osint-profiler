@@ -565,6 +565,51 @@ class TestFindings:
         assert len(target.inferences) == 1, "a critique marks a claim, it does not remove it"
         assert budget.spend.cost == pytest.approx(1.0), "two turns and the review"
 
+    async def test_the_instructions_say_that_seeds_are_not_evidence(self, http):
+        school = Seed(id="s4", seed_type=SeedType.SCHOOL, value="Example Lisesi")
+        _, _, model = await run(
+            http, look(), cite_first, target=case([*strong_seeds(), school])
+        )
+
+        (system,) = {request.system for request in model.conversations}
+        assert "unverified input, not evidence" in system
+        assert "unless evidence you cite shows it" in system
+        assert school.value not in system
+
+    async def test_the_critic_flags_a_seed_presented_as_observed(self, http):
+        """Found live: the school the operator had typed in was reported as
+        something the GitHub account says. No page had mentioned it."""
+        school = "Example Lisesi"
+        claim = f"The GitHub account erkanx99 states that its owner attended {school}"
+
+        class Literal(Model):
+            """Objects to a claim naming the school when no evidence does."""
+
+            async def analyze(self, request: AIRequest) -> AIResult:
+                shown = " ".join(item.normalized_value for item in request.evidence)
+                self.default_findings = [
+                    AIFinding(f"{said}: no school is named", (request.evidence[0].id,), 0.9)
+                    for said in request.claims
+                    if school in said and school not in shown
+                ]
+                return await super().analyze(request)
+
+        model = Literal(
+            look(), lambda ids: conclude(finding(ids[:1]), finding(ids[:1], finding=claim))
+        )
+        seeds = [*strong_seeds(), Seed(id="s4", seed_type=SeedType.SCHOOL, value=school)]
+
+        result, target, _ = await run(http, model=model, target=case(seeds))
+
+        (asked,) = model.calls
+        assert set(asked.claims) == {claim, "The account describes a security engineer"}
+        assert asked.render_evidence().count(school) == 1, "in the claim, and not as evidence"
+        assert result.critic is not None
+        assert [(c.claim, c.defect) for c in result.critic.critiques] == [
+            (claim, Defect.UNSUPPORTED)
+        ]
+        assert len(target.inferences) == 2, "flagged, not removed"
+
     async def test_a_claim_reaches_the_critic_as_data(self, http):
         """The model wrote it after reading a stranger's page, so it may be
         quoting that page. It has no business among the instructions."""

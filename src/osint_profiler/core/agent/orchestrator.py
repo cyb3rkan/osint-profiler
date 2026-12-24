@@ -121,6 +121,10 @@ you are after. Give each call a reason.
 9. Finish by calling conclude. Report only what the evidence you were shown \
 supports, and cite its ids. Do so before the rounds run out; a refused call \
 will be refused again.
+10. What the operator supplied about the subjects is unverified input, not \
+evidence, and so is anything marked (supplied) in the state of the case. Never \
+report it as observed, or as something an account or page says, unless \
+evidence you cite shows it.
 """
 
 
