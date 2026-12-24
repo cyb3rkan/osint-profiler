@@ -491,6 +491,36 @@ class TestTheModelPass:
         assert "not making claims of your own" in instructions
         assert "do not add findings of your own" in instructions
 
+    async def test_every_part_of_a_claim_must_be_supported(self):
+        """Found live: a finding named a tool that nothing it cited mentioned,
+        and passed because the rest of it was supported."""
+        claim = "A security engineer built an OSINT profiling tool"
+        provider = MockAIProvider(
+            default_findings=[
+                AIFinding(
+                    finding=f"{claim}: no evidence mentions a profiling tool",
+                    evidence_ids=("ev-1",),
+                    confidence=0.8,
+                )
+            ]
+        )
+        registry = AIProviderRegistry()
+        registry.register(provider)
+
+        report = await Critic(ai=AIService(registry=registry)).review(
+            [make_inference(claim)], [make_evidence("ev-1", "Security engineer")]
+        )
+
+        request = provider.last_request
+        assert request is not None
+        instructions = " ".join(request.instructions.split())
+        assert "Check every part separately" in instructions
+        assert "One unsupported part makes the whole claim unsupported" in instructions
+        assert "if every part of every claim is supported" in instructions
+        assert "profiling" not in instructions
+        assert "profiling" in request.render_evidence()
+        assert [c.defect for c in report.critiques] == [Defect.UNSUPPORTED]
+
     async def test_the_task_is_labelled_for_cost_attribution(self):
         provider = MockAIProvider(default_findings=[])
         registry = AIProviderRegistry()

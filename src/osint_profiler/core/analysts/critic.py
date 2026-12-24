@@ -90,12 +90,18 @@ You are reviewing claims another analyst made, not making claims of your own.
 For each claim below, decide one thing: does the evidence supplied actually \
 support it, or does the claim go beyond what the evidence says?
 
+A claim often says several things at once: who someone is, what they made, \
+where, when. Check every part separately. Each needs evidence that states it; \
+that it is plausible, or that you know it from elsewhere, is not evidence. One \
+unsupported part makes the whole claim unsupported, however well the rest is \
+supported.
+
 Report a finding only for claims that are NOT supported. For each, state which \
 part of the claim the evidence does not carry. Cite the evidence you checked \
 against.
 
-Report nothing if every claim is supported. That is the expected answer for \
-careful analysis and is not a failure to find something.
+Report nothing if every part of every claim is supported. That is the expected \
+answer for careful analysis and is not a failure to find something.
 
 Do not restate supported claims, do not add findings of your own about the \
 subject, and do not soften a claim into an acceptable version — say plainly \
