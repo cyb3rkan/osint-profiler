@@ -70,18 +70,19 @@ class TestTheAssetsAreServed:
     @pytest.mark.parametrize(
         ("path", "content_type"),
         [
-            ("/", "text/html"),
-            ("/static/app.js", "text/javascript"),
-            ("/static/style.css", "text/css"),
+            ("/", {"text/html"}),
+            # Python asks the Windows registry, which may hold the older name.
+            ("/static/app.js", {"text/javascript", "application/javascript"}),
+            ("/static/style.css", {"text/css"}),
         ],
     )
     def test_each_asset_is_reachable(
-        self, client: TestClient, path: str, content_type: str
+        self, client: TestClient, path: str, content_type: set[str]
     ) -> None:
         response = client.get(path)
 
         assert response.status_code == 200
-        assert content_type in response.headers["content-type"]
+        assert response.headers["content-type"].partition(";")[0] in content_type
 
     def test_the_assets_live_inside_the_package(self) -> None:
         """So they ship with an install rather than only from a checkout.
